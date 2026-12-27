@@ -4,7 +4,9 @@ import AppIcon from './AppIcon.js'
 
 const props = defineProps({
   modelValue: { type: Number, required: true },
-  max: { type: Number, required: true }
+  max: { type: Number, required: true },
+  // Km réels batterie pleine (hiver et vitesse compris) : base des pourcentages
+  full: { type: Number, required: true }
 })
 
 const emit = defineEmits(['update:modelValue', 'close'])
@@ -48,7 +50,7 @@ const outOfRange = computed(() =>
 )
 
 const percent = computed(() =>
-  draftValue.value === null ? null : Math.round((clamp(draftValue.value) / props.max) * 100)
+  draftValue.value === null ? null : Math.min(100, Math.round((clamp(draftValue.value) / props.full) * 100))
 )
 
 const sliderValue = computed(() => clamp(draftValue.value ?? props.modelValue))
@@ -56,7 +58,7 @@ const sliderValue = computed(() => clamp(draftValue.value ?? props.modelValue))
 const presets = computed(() =>
   [20, 50, 80, 100].map(pct => ({
     pct,
-    km: clamp(Math.round((props.max * pct) / 100 / 5) * 5)
+    km: clamp(Math.round((props.full * pct) / 100 / 5) * 5)
   }))
 )
 
@@ -147,7 +149,7 @@ onUnmounted(() => {
 
         <p class="value-sub" :class="{ warn: outOfRange }" aria-live="polite">
           <template v-if="outOfRange">Entre {{ MIN }} et {{ max }} km</template>
-          <template v-else-if="percent !== null">≈ {{ percent }} % de {{ max }} km</template>
+          <template v-else-if="percent !== null">≈ {{ percent }} % de batterie</template>
           <template v-else>Saisis une valeur</template>
         </p>
 

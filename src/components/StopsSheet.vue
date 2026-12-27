@@ -1,34 +1,99 @@
 <script setup>
-import { ref, inject } from 'vue'
+import { ref, computed, inject } from 'vue'
 import AppIcon from './AppIcon.js'
-import { navigationUrl, navigationLabel, maxCcsPower } from '../utils'
+import TripTimeline from './TripTimeline.vue'
+import { navigationUrl, navigationLabel, maxCcsPower, availabilityLabel, isFull, priceLabel } from '../utils'
 
-defineProps({
+const props = defineProps({
   stops: { type: Array, required: true }
 })
 
 const emit = defineEmits(['focus'])
 
 const preferredNavigation = inject('preferredNavigation', ref('apple'))
+const availability = inject('availability')
+const progressKm = inject('progressKm')
+const totalKm = inject('totalKm')
+const startPercent = inject('startPercent')
+const arrivalPercent = inject('arrivalPercent')
 
-const expanded = ref(true)
+// Replié par défaut : la carte d'abord
+const expanded = ref(false)
+
+const nextStop = computed(() => props.stops[0])
+const nextFull = computed(() => isFull(availability.value[nextStop.value?.id]))
+const summary = computed(() => props.stops.map(stop => stop.town || stop.name).join(', '))
+
+// Glisser la poignée vers le haut ouvre le panneau, vers le bas le replie ; un simple appui bascule.
+const SWIPE_PX = 24
+let startY = null
+let swiped = false
+const onPointerDown = (e) => {
+  startY = e.clientY
+  swiped = false
+  // Garder le geste même si le doigt sort de la poignée
+  e.currentTarget.setPointerCapture(e.pointerId)
+}
+const onPointerUp = (e) => {
+  if (startY === null) return
+  const delta = e.clientY - startY
+  startY = null
+  if (Math.abs(delta) < SWIPE_PX) return
+  swiped = true
+  expanded.value = delta < 0
+}
+// Replier avant de montrer la borne : le panneau ouvert cacherait sa bulle
+const onFocus = (stop) => {
+  expanded.value = false
+  emit('focus', stop)
+}
+const onToggle = () => {
+  // Le navigateur peut émettre un clic à la fin du glissement : ne pas l'annuler
+  if (!swiped) expanded.value = !expanded.value
+  swiped = false
+}
 </script>
 
 <template>
   <section class="stops-sheet" aria-label="Arrêts de recharge recommandés">
-    <button
-      type="button"
-      class="sheet-handle"
-      :aria-expanded="expanded"
-      @click="expanded = !expanded"
-    >
-      <span class="grabber" aria-hidden="true" />
-      <span class="sheet-title">
-        <AppIcon name="bolt" :size="16" />
-        {{ stops.length }} arrêt{{ stops.length > 1 ? 's' : '' }} recommandé{{ stops.length > 1 ? 's' : '' }}
-      </span>
-      <AppIcon :name="expanded ? 'chevronDown' : 'chevronUp'" :size="20" class="sheet-chevron" />
-    </button>
+    <div class="sheet-head">
+      <button
+        type="button"
+        class="sheet-handle"
+        :aria-expanded="expanded"
+        @pointerdown="onPointerDown"
+        @pointerup="onPointerUp"
+        @pointercancel="startY = null"
+        @click="onToggle"
+      >
+        <span class="grabber" aria-hidden="true" />
+        <AppIcon name="bolt" :size="16" class="sheet-bolt" />
+        <span class="sheet-title">
+          {{ stops.length }} arrêt{{ stops.length > 1 ? 's' : '' }}<span v-if="!expanded && nextFull" class="sheet-full"> · Complet : {{ nextStop.town || nextStop.name }}</span><span v-else-if="!expanded" class="sheet-summary"> · {{ summary }}</span>
+        </span>
+        <AppIcon :name="expanded ? 'chevronDown' : 'chevronUp'" :size="20" class="sheet-chevron" />
+      </button>
+      <a
+        v-if="!expanded && nextStop"
+        class="next-nav"
+        :href="navigationUrl(preferredNavigation, nextStop)"
+        target="_blank"
+        rel="noopener"
+        :aria-label="`Y aller : itinéraire ${navigationLabel(preferredNavigation)} vers ${nextStop.name}`"
+      >
+        <AppIcon name="navigation" :size="16" />
+        Y aller
+      </a>
+    </div>
+
+    <TripTimeline
+      v-show="expanded"
+      :stops="stops"
+      :start-percent="startPercent"
+      :arrival-percent="arrivalPercent"
+      :start-km="progressKm"
+      :total-km="totalKm"
+    />
 
     <ol v-show="expanded" class="stops-list">
       <li
@@ -41,13 +106,16 @@ const expanded = ref(true)
           type="button"
           class="stop-main"
           :aria-label="`Voir ${stop.name} sur la carte`"
-          @click="emit('focus', stop)"
+          @click="onFocus(stop)"
         >
           <span class="stop-number">{{ stop.stopNumber }}</span>
           <span class="stop-info">
             <strong>{{ stop.name }}</strong>
             <span class="stop-details">
               Km {{ Math.round(stop.distanceFromStart) }}<template v-if="maxCcsPower(stop)"> · {{ maxCcsPower(stop) }} kW</template> · {{ stop.operator }}<template v-if="!stop.unreachable && stop.chargeMinutes"> · ≈ {{ stop.chargeMinutes }} min</template>
+            </span>
+            <span class="stop-status" :class="{ full: isFull(availability[stop.id]) }">
+              {{ [availabilityLabel(availability[stop.id], stop), priceLabel(availability[stop.id], stop)].filter(Boolean).join(' · ') || 'Disponibilité et prix inconnus' }}
             </span>
             <span v-if="stop.unreachable" class="stop-warning">Trajet non réalisable avec cette limite de recharge</span>
           </span>
@@ -61,11 +129,20 @@ const expanded = ref(true)
         >
           <AppIcon name="navigation" :size="20" />
         </a>
+        <a
+          v-if="stop.backup"
+          class="stop-backup"
+          :href="navigationUrl(preferredNavigation, stop.backup)"
+          target="_blank"
+          rel="noopener"
+          :aria-label="`Borne de secours : itinéraire ${navigationLabel(preferredNavigation)} vers ${stop.backup.name}`"
+        >
+          <strong>Secours</strong>
+          <span>km {{ Math.round(stop.backup.distanceFromStart) }} · {{ stop.backup.name }}</span>
+          <span class="backup-status">{{ availabilityLabel(availability[stop.backup.id], stop.backup) }}</span>
+        </a>
       </li>
     </ol>
-    <p v-if="expanded && stops.length" class="maps-note">
-      L'application de navigation choisie calcule indépendamment l'heure d'arrivée. EV Finder limite les recharges à la durée configurée.
-    </p>
   </section>
 </template>
 
@@ -78,14 +155,24 @@ const expanded = ref(true)
   box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
 }
 
-.sheet-handle {
+.sheet-head {
   position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  min-height: 50px;
-  padding: 16px 16px 8px;
+  padding-right: 12px;
+}
+
+.sheet-handle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: 14px 0 6px 16px;
+  /* Le glissement vertical pilote le panneau, pas le défilement de la page */
+  touch-action: none;
   background: none;
   border: none;
   color: var(--text);
@@ -105,19 +192,43 @@ const expanded = ref(true)
 
 .sheet-title {
   flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.95rem;
   font-weight: 600;
   text-align: left;
 }
 
-.sheet-title .app-icon {
+.sheet-summary {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.sheet-bolt {
+  flex-shrink: 0;
   color: var(--primary);
 }
 
+.next-nav {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
 .sheet-chevron {
+  flex-shrink: 0;
   color: var(--text-muted);
 }
 
@@ -130,8 +241,9 @@ const expanded = ref(true)
 
 .stop-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 0 4px;
 }
 
 .stop-item + .stop-item {
@@ -174,7 +286,7 @@ const expanded = ref(true)
 
 .unreachable .stop-number {
   background: var(--warning);
-  color: #2a1a00;
+  color: var(--bg-card);
 }
 
 .stop-info {
@@ -191,7 +303,8 @@ const expanded = ref(true)
   text-overflow: ellipsis;
 }
 
-.stop-details {
+.stop-details,
+.stop-status {
   font-size: 0.78rem;
   color: var(--text-muted);
   white-space: nowrap;
@@ -199,17 +312,46 @@ const expanded = ref(true)
   text-overflow: ellipsis;
 }
 
+.stop-status {
+  white-space: normal;
+}
+
+.stop-status.full,
+.sheet-full {
+  color: var(--warning);
+}
+
+.stop-backup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px 4px 50px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.stop-backup strong {
+  color: var(--primary);
+}
+
+.stop-backup span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stop-backup .backup-status {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 .stop-warning {
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--warning);
-}
-
-.maps-note {
-  padding: 2px 16px 12px;
-  color: var(--text-muted);
-  font-size: 0.7rem;
-  line-height: 1.35;
 }
 
 .stop-nav {

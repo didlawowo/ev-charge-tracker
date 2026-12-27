@@ -1,14 +1,19 @@
 <script setup>
-import { ref, provide, computed } from 'vue'
+import { ref, provide, computed, watch } from 'vue'
 import { useGeolocation } from './composables/useGeolocation'
 import { useChargers } from './composables/useChargers'
 import { useDestination } from './composables/useDestination'
 import { useTripPlanner } from './composables/useTripPlanner'
 import { useOfflineTrip } from './composables/useOfflineTrip'
 import { useStoredSetting } from './composables/useStoredSetting'
+import { useAvailability } from './composables/useAvailability'
+import { useDrivingMode } from './composables/useDrivingMode'
+import { haversineDistance } from './utils'
 import MapView from './components/MapView.vue'
 import ListView from './components/ListView.vue'
 import OptionsMenu from './components/OptionsMenu.vue'
+import DrivingView from './components/DrivingView.vue'
+import AutonomyEditor from './components/AutonomyEditor.vue'
 import DestinationSearch from './components/DestinationSearch.vue'
 import PwaInstallPrompt from './components/PwaInstallPrompt.vue'
 import AppIcon from './components/AppIcon.js'
@@ -17,6 +22,7 @@ import AppIcon from './components/AppIcon.js'
 const initialView = new URLSearchParams(window.location.search).get('view') === 'list' ? 'list' : 'map'
 const activeTab = ref(initialView)
 const optionsOpen = ref(false)
+const autonomyEditorOpen = ref(false)
 const preferredNavigation = useStoredSetting('ev-finder:navigation-app', 'apple', value =>
   ['apple', 'google'].includes(value) ? value : undefined
 )
@@ -89,16 +95,47 @@ const selectDestinationAndRefresh = place => {
 const {
   autonomy,
   maxAutonomy,
+  autonomyEstimated,
+  setAutonomy,
+  progressKm,
+  remainingKm,
+  totalKm,
+  startPercent,
+  arrivalPercent,
   winterMode,
   roundTripMode,
   maxChargeMinutes,
   totalChargingMinutes,
   winterFactor,
+  reserveKm,
+  motorwaySpeed,
+  fullKm,
   currentUsableRange,
   plannedStops,
   roundTripAnalysis,
   relevantChargers
-} = useTripPlanner(filteredChargers, routeGeometry, routeInfo)
+} = useTripPlanner(filteredChargers, routeGeometry, routeInfo, position)
+
+const { driving, openDriving, closeDriving } = useDrivingMode(position, speed, computed(() => Boolean(routeInfo.value)))
+watch(driving, isDriving => { if (isDriving) activeTab.value = 'map' })
+const startDriving = () => {
+  optionsOpen.value = false
+  openDriving()
+}
+
+// Stations dont on suit l'occupation : arrêts, secours, borne ouverte sur la carte,
+// et le haut de la liste quand elle est affichée.
+const LIST_AVAILABILITY_MAX = 15
+const inspectedCharger = ref(null)
+const watchedStations = computed(() => {
+  const stations = [
+    ...plannedStops.value.flatMap(stop => [stop, stop.backup]),
+    inspectedCharger.value,
+    ...(activeTab.value === 'list' ? relevantChargers.value.slice(0, LIST_AVAILABILITY_MAX) : [])
+  ].filter(Boolean)
+  return [...new Map(stations.map(station => [station.id, station])).values()]
+})
+const { availability } = useAvailability(watchedStations)
 
 const {
   isOnline,
@@ -117,6 +154,19 @@ const {
   error: chargersError,
   restoreTrip
 })
+
+// Trajet rouvert automatiquement : dès le premier point GPS, le recalculer si la
+// voiture a avancé, ou l'effacer si elle est arrivée.
+if (restoredAt.value && isOnline.value) {
+  const stop = watch(position, pos => {
+    if (!pos) return
+    stop()
+    const { lat, lng } = destination.value
+    const [startLng, startLat] = routeGeometry.value[0]
+    if (haversineDistance(pos.lat, pos.lng, lat, lng) < 1000) clearDestination()
+    else if (haversineDistance(pos.lat, pos.lng, startLat, startLng) > 1500) refreshChargers()
+  })
+}
 
 const gpsState = computed(() => {
   if (signalLost.value) return 'weak'
@@ -137,6 +187,8 @@ const listBadge = computed(() => {
 provide('position', position)
 provide('heading', heading)
 provide('speed', speed)
+provide('gpsState', gpsState)
+provide('gpsLabel', gpsLabel)
 provide('chargers', relevantChargers)
 provide('loading', loading)
 provide('chargersError', chargersError)
@@ -149,9 +201,21 @@ provide('routeGeometry', routeGeometry)
 provide('destination', destination)
 provide('autonomy', autonomy)
 provide('maxAutonomy', maxAutonomy)
+provide('autonomyEstimated', autonomyEstimated)
+provide('progressKm', progressKm)
+provide('remainingKm', remainingKm)
+provide('totalKm', totalKm)
+provide('startPercent', startPercent)
+provide('arrivalPercent', arrivalPercent)
+provide('availability', availability)
+provide('inspectedCharger', inspectedCharger)
+provide('driving', driving)
+provide('hasTrip', computed(() => Boolean(routeInfo.value)))
 provide('plannedStops', plannedStops)
 provide('winterMode', winterMode)
 provide('winterFactor', winterFactor)
+provide('reserveKm', reserveKm)
+provide('motorwaySpeed', motorwaySpeed)
 provide('roundTripMode', roundTripMode)
 provide('maxChargeMinutes', maxChargeMinutes)
 provide('preferredNavigation', preferredNavigation)
@@ -169,71 +233,54 @@ startTracking()
 </script>
 
 <template>
-  <div class="app">
-    <header class="header">
-      <h1 class="brand">
-        <span class="brand-mark"><AppIcon name="bolt" :size="16" /></span>
-        EV Finder
-      </h1>
-      <div class="header-actions">
-        <span v-if="speed > 0" class="speed">{{ Math.round(speed * 3.6) }} km/h</span>
-        <span
-          v-if="position"
-          class="gps-dot"
-          :class="gpsState"
-          role="status"
-          :aria-label="gpsLabel"
-          :title="gpsLabel"
-        />
-        <button
-          class="icon-btn"
-          aria-label="Rafraîchir les bornes"
-          :disabled="loading"
-          @click="refreshChargers"
-        >
-          <AppIcon name="refresh" :class="{ spinning: loading }" />
-        </button>
-        <button
-          class="icon-btn"
-          aria-label="Options"
-          :aria-expanded="optionsOpen"
-          @click="openOptions"
-        >
-          <AppIcon name="sliders" />
-        </button>
-      </div>
+  <div class="app" :class="{ 'is-driving': driving }">
+    <header v-show="!driving" class="header">
+      <!-- Titre réservé aux lecteurs d'écran : la hauteur est laissée à la carte -->
+      <h1 class="sr-only">EV Finder</h1>
+      <DestinationSearch
+        :destination="destination"
+        :destination-query="destinationQuery"
+        :suggestions="suggestions"
+        :recent-destinations="recentDestinations"
+        :access-unverified="Boolean(routeGeometry && relevantChargers.some(c => c.roadAccess === 'unknown'))"
+        :is-searching="isSearching"
+        :route-info="routeInfo"
+        :autonomy="autonomy"
+        :max-autonomy="maxAutonomy"
+        :autonomy-estimated="autonomyEstimated"
+        :remaining-km="remainingKm"
+        :usable-range="currentUsableRange"
+        :loading="loading"
+        :round-trip-mode="roundTripMode"
+        :round-trip-analysis="roundTripAnalysis"
+        :planned-stops="plannedStops"
+        :total-charging-minutes="totalChargingMinutes"
+        :max-charge-minutes="maxChargeMinutes"
+        :alternative-routes="alternativeRoutes"
+        :selected-route-index="selectedRouteIndex"
+        :saved-trip="savedTrip"
+        @search="searchDestination"
+        @select="selectDestinationAndRefresh"
+        @clear="clearDestination"
+        @clear-history="clearRecentDestinations"
+        @remove-history="removeRecentDestination"
+        @edit-autonomy="autonomyEditorOpen = true"
+        @select-route="selectRoute"
+        @resume-trip="resumeTrip"
+        @forget-trip="forgetTrip"
+      >
+        <template #actions>
+          <button
+            class="icon-btn"
+            aria-label="Options"
+            :aria-expanded="optionsOpen"
+            @click="openOptions"
+          >
+            <AppIcon name="sliders" />
+          </button>
+        </template>
+      </DestinationSearch>
     </header>
-
-    <DestinationSearch
-      :destination="destination"
-      :destination-query="destinationQuery"
-      :suggestions="suggestions"
-      :recent-destinations="recentDestinations"
-      :access-unverified="Boolean(routeGeometry && relevantChargers.some(c => c.roadAccess === 'unknown'))"
-      :is-searching="isSearching"
-      :route-info="routeInfo"
-      :autonomy="autonomy"
-      :max-autonomy="maxAutonomy"
-      :usable-range="currentUsableRange"
-      :loading="loading"
-      :round-trip-mode="roundTripMode"
-      :round-trip-analysis="roundTripAnalysis"
-      :planned-stops="plannedStops"
-      :total-charging-minutes="totalChargingMinutes"
-      :max-charge-minutes="maxChargeMinutes"
-      :alternative-routes="alternativeRoutes"
-      :selected-route-index="selectedRouteIndex"
-      :saved-trip="savedTrip"
-      @search="searchDestination"
-      @select="selectDestinationAndRefresh"
-      @clear="clearDestination"
-      @clear-history="clearRecentDestinations"
-      @remove-history="removeRecentDestination"
-      @update:autonomy="val => autonomy = val"
-      @select-route="selectRoute"
-      @resume-trip="resumeTrip"
-      @forget-trip="forgetTrip"
-    />
 
     <main class="content">
       <div v-if="!position && permissionDenied" class="state-panel" role="alert">
@@ -261,7 +308,9 @@ startTracking()
       </template>
     </main>
 
-    <nav class="tabs" role="tablist" aria-label="Vue carte ou liste">
+    <DrivingView v-if="driving" @close="closeDriving" @edit-autonomy="autonomyEditorOpen = true" />
+
+    <nav v-show="!driving" class="tabs" role="tablist" aria-label="Vue carte ou liste">
       <button
         role="tab"
         :aria-selected="activeTab === 'map'"
@@ -285,7 +334,16 @@ startTracking()
       </button>
     </nav>
 
-    <OptionsMenu v-if="optionsOpen" @close="optionsOpen = false" />
+    <OptionsMenu v-if="optionsOpen" @close="optionsOpen = false" @drive="startDriving" />
+
+    <AutonomyEditor
+      v-if="autonomyEditorOpen"
+      :model-value="autonomy"
+      :max="maxAutonomy"
+      :full="fullKm"
+      @update:model-value="setAutonomy"
+      @close="autonomyEditorOpen = false"
+    />
 
     <PwaInstallPrompt />
   </div>
@@ -299,13 +357,20 @@ startTracking()
 }
 
 :root {
+  color-scheme: dark;
+  /* Vert : réservé aux actions et à la sélection. Bleu (info) : le trajet. */
   --primary: #10b981;
   --primary-dark: #059669;
   --primary-soft: rgba(16, 185, 129, 0.16);
   --on-primary: #03271a;
-  --info: #3b82f6;
+  --info: #2563eb;
+  --info-soft: rgba(59, 130, 246, 0.18);
+  --info-text: #9cc2ff;
   --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.16);
   --danger: #ef4444;
+  --danger-soft: rgba(239, 68, 68, 0.16);
+  --danger-text: #fca5a5;
   --bg: #0b1220;
   --bg-card: #131c2e;
   --bg-elevated: #1c273b;
@@ -313,6 +378,32 @@ startTracking()
   --text-muted: #a3b1c6;
   --border: #2a3850;
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* Lisible en plein soleil : suit l'apparence choisie dans le téléphone */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --primary: #047857;
+    --primary-dark: #065f46;
+    --primary-soft: rgba(4, 120, 87, 0.12);
+    --on-primary: #ffffff;
+    --info: #1d4ed8;
+    --info-soft: rgba(29, 78, 216, 0.12);
+    --info-text: #1d4ed8;
+    --warning: #a14408;
+    --warning-soft: rgba(161, 68, 8, 0.12);
+    --danger: #b91c1c;
+    --danger-soft: rgba(185, 28, 28, 0.1);
+    --danger-text: #b91c1c;
+    --bg: #f3f6fa;
+    --bg-card: #ffffff;
+    --bg-elevated: #e9eef5;
+    --text: #0f172a;
+    --text-muted: #4b5a70;
+    --border: #cbd5e1;
+    --shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  }
 }
 
 body {
@@ -362,42 +453,51 @@ select:focus:not(:focus-visible) {
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+/* Téléphone en paysage : commandes sur le côté, la carte garde la hauteur */
+@media (orientation: landscape) and (max-height: 500px) {
+  .app {
+    display: grid;
+    grid-template: 'header tabs' auto 'content tabs' minmax(0, 1fr) / minmax(0, 1fr) 72px;
+  }
+
+  .app.is-driving {
+    grid-template: 'content driving' minmax(0, 1fr) / minmax(0, 1fr) 360px;
+  }
+
+  .app > .header { grid-area: header; }
+  .app > .content { grid-area: content; }
+  .app > .driving {
+    grid-area: driving;
+    justify-content: space-between;
+    overflow-y: auto;
+    padding-top: calc(12px + env(safe-area-inset-top));
+  }
+
+  .app > .tabs {
+    grid-area: tabs;
+    flex-direction: column;
+    border-top: none;
+    border-left: 1px solid var(--border);
+  }
 }
 
 .header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px 0 14px;
-  padding-top: calc(4px + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
   background: var(--bg-card);
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 1.05rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.brand-mark {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--primary);
-  color: var(--on-primary);
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+/* Lu par les lecteurs d'écran, invisible à l'écran */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .icon-btn {
@@ -422,40 +522,6 @@ select:focus:not(:focus-visible) {
 .icon-btn:disabled {
   color: var(--text-muted);
   cursor: default;
-}
-
-.spinning {
-  animation: spin 1s linear infinite;
-}
-
-.speed {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  margin-right: 4px;
-}
-
-.gps-dot {
-  width: 8px;
-  height: 8px;
-  margin: 0 8px;
-  border-radius: 50%;
-  background: var(--danger);
-}
-
-.gps-dot.active {
-  background: var(--primary);
-  animation: pulse 2s infinite;
-}
-
-.gps-dot.weak {
-  background: var(--warning);
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
 }
 
 .content {
@@ -503,7 +569,7 @@ select:focus:not(:focus-visible) {
 }
 
 .state-icon.warn {
-  background: rgba(245, 158, 11, 0.16);
+  background: var(--warning-soft);
   color: var(--warning);
 }
 
@@ -588,8 +654,8 @@ select:focus:not(:focus-visible) {
   height: 18px;
   padding: 0 5px;
   border-radius: 9px;
-  background: var(--primary);
-  color: var(--on-primary);
+  background: var(--text-muted);
+  color: var(--bg-card);
   font-size: 0.68rem;
   font-weight: 700;
   line-height: 18px;

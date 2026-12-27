@@ -1,3 +1,5 @@
+import { INDICATIVE_PRICES } from './data/indicativePrices.js'
+
 /**
  * Calcule la distance entre deux points GPS en mètres (formule de Haversine)
  */
@@ -123,4 +125,38 @@ export function navigationUrl(provider, charger) {
 
 export function navigationLabel(provider) {
   return provider === 'google' ? 'Google Maps' : 'Plans'
+}
+
+/** Tous les points connus d'une station sont pris (aucun libre, aucun état inconnu). */
+export function isFull(status) {
+  return Boolean(status && status.busy > 0 && status.free === 0 && status.unknown === 0)
+}
+
+const formatTime = (timestamp) =>
+  new Date(timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+
+/**
+ * Occupation d'une station, ou à défaut son nombre de points, ou une chaîne vide.
+ * @param {object} [status] - voir useAvailability
+ * @param {{numberOfPoints?:number}} charger
+ */
+export function availabilityLabel(status, charger) {
+  const total = status?.total || charger.numberOfPoints || 0
+  if (!total) return ''
+  const points = `${total} point${total > 1 ? 's' : ''}`
+  if (!status?.updatedAt) return points
+  const time = formatTime(status.updatedAt)
+  if (status.free > 0) return `${status.free} libre${status.free > 1 ? 's' : ''} sur ${total} à ${time}`
+  if (isFull(status)) return `Complet, ${points} à ${time}`
+  if (status.down === total) return `Hors service à ${time}`
+  return `Aucun point libre connu sur ${total}`
+}
+
+/** Prix IRVE, sinon OpenChargeMap, sinon tarif public indicatif du réseau. */
+export function priceLabel(status, charger) {
+  if (status?.price) return status.price
+  if (charger.usageCost) return charger.usageCost
+  const operator = `${charger.operator || ''} ${charger.name || ''}`.toLowerCase()
+  const known = INDICATIVE_PRICES.find(({ match }) => operator.includes(match))
+  return known ? `≈ ${known.price} €/kWh (indicatif)` : ''
 }

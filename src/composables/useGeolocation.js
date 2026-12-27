@@ -25,7 +25,8 @@ export function useGeolocation() {
       accuracy: pos.coords.accuracy
     }
     if (Number.isFinite(pos.coords.heading)) heading.value = pos.coords.heading
-    if (Number.isFinite(pos.coords.speed)) speed.value = pos.coords.speed
+    // À l'arrêt le navigateur ne donne souvent aucune vitesse : ne pas garder la précédente
+    speed.value = Number.isFinite(pos.coords.speed) ? pos.coords.speed : 0
     error.value = null
     permissionDenied.value = false
     signalLost.value = false

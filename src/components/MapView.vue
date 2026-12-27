@@ -1,5 +1,5 @@
 <script setup>
-import { ref, inject, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, inject, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
@@ -11,6 +11,8 @@ import {
   maxCcsPower,
   formatDistance,
   formatSavedAt,
+  availabilityLabel,
+  priceLabel,
   escapeHtml
 } from '../utils'
 import AppIcon from './AppIcon.js'
@@ -27,6 +29,14 @@ const selectedRouteIndex = inject('selectedRouteIndex', ref(0))
 const focusStop = inject('focusStop', ref(null))
 const chargersError = inject('chargersError', ref(null))
 const signalLost = inject('signalLost', ref(false))
+const speed = inject('speed', ref(null))
+const driving = inject('driving')
+const hasTrip = inject('hasTrip')
+const arrivalPercent = inject('arrivalPercent')
+// Trajet faisable sans recharge : l'absence de borne n'est pas un problème à signaler
+const noChargeNeeded = computed(() => hasTrip.value && arrivalPercent.value !== null && plannedStops.value.length === 0)
+const availability = inject('availability')
+const inspectedCharger = inject('inspectedCharger')
 const openOptions = inject('openOptions', () => {})
 const refreshChargers = inject('refreshChargers', () => {})
 const isOnline = inject('isOnline', ref(true))
@@ -48,6 +58,10 @@ let routeBounds = null
 let resizeObserver = null
 let followUser = true
 let lastCameraPosition = null
+// Trajet entier affiché : un signal GPS à l'arrêt ne doit pas décaler ce cadrage
+let showingWholeRoute = false
+let fittedZoom = null
+let mapHeight = 0
 
 const BOLT_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>'
 
@@ -94,7 +108,9 @@ const popupHtml = (charger, stop) => {
     .map(c => `<span class="conn-tag">${escapeHtml(c.type)}${c.power ? ` · ${c.power} kW` : ''}</span>`)
     .join('')
   const place = [charger.address, charger.town].filter(Boolean).join(', ')
-  const points = charger.numberOfPoints
+  const status = availability.value[charger.id]
+  const points = availabilityLabel(status, charger)
+  const price = priceLabel(status, charger)
   // URLs calculées à l'ouverture : la position a pu changer depuis la création du marqueur
   const navUrl = navigationUrl(preferredNavigation.value, charger)
   const navLabel = navigationLabel(preferredNavigation.value)
@@ -113,11 +129,11 @@ const popupHtml = (charger, stop) => {
       <div class="stats">
         <span>${formatDistance(charger.distance)}</span>
         ${charger.roadAccess === 'unknown' ? '<span class="off">Accès routier non vérifié</span>' : ''}
-        ${points ? `<span>${points} point${points > 1 ? 's' : ''} de charge</span>` : ''}
+        ${points ? `<strong>${escapeHtml(points)}</strong>` : ''}
         ${charger.isOperational ? '' : '<span class="off">Hors service</span>'}
       </div>
       ${tags ? `<div class="connections">${tags}</div>` : ''}
-      ${charger.usageCost ? `<p class="price">${escapeHtml(charger.usageCost)}</p>` : ''}
+      ${price ? `<p class="price">${escapeHtml(price)}</p>` : ''}
       <div class="popup-actions">
         <a class="popup-btn primary" href="${escapeHtml(navUrl)}" target="_blank" rel="noopener">${navLabel}</a>
       </div>
@@ -152,8 +168,8 @@ const renderRoutes = () => {
   const selected = routes[selectedIdx]
   if (selected) {
     const latLngs = selected.coordinates.map(([lng, lat]) => [lat, lng])
-    routeLayer.addLayer(L.polyline(latLngs, { color: '#064e3b', weight: 8, opacity: 0.35 }))
-    const polyline = L.polyline(latLngs, { color: '#10b981', weight: 5, opacity: 0.95 })
+    routeLayer.addLayer(L.polyline(latLngs, { color: '#1e3a8a', weight: 8, opacity: 0.35 }))
+    const polyline = L.polyline(latLngs, { color: '#2563eb', weight: 5, opacity: 0.95 })
     routeLayer.addLayer(polyline)
     routeBounds = polyline.getBounds()
     fitRoute()
@@ -164,11 +180,15 @@ const renderRoutes = () => {
 
 // Cadrer tout le trajet en laissant de la place au panneau des arrêts
 const fitRoute = () => {
-  if (!map || !routeBounds) return
+  // En conduite la carte suit la voiture : un recalcul ne doit pas dézoomer
+  if (!map || !routeBounds || driving.value) return
+  map.once('moveend', () => { fittedZoom = map.getZoom() })
   map.fitBounds(routeBounds, {
     paddingTopLeft: [40, 60],
     paddingBottomRight: [40, sheetHeight.value + 40]
   })
+  showingWholeRoute = true
+  if (position?.value) lastCameraPosition = { lat: position.value.lat, lng: position.value.lng }
 }
 
 const renderDestination = () => {
@@ -212,6 +232,7 @@ const renderChargers = () => {
       autoPanPaddingTopLeft: L.point(16, 70),
       autoPanPaddingBottomRight: L.point(16, 16)
     })
+    marker.on('popupopen', () => { inspectedCharger.value = charger })
     chargersLayer.addLayer(marker)
     chargerMarkers[charger.id] = marker
   })
@@ -230,7 +251,8 @@ onMounted(() => {
   // Seule URL admise par la politique d'usage OSM (les sous-domaines a/b/c peuvent être coupés).
   // crossOrigin : réponses CORS plutôt qu'opaques, pour que le service worker puisse les garder en cache.
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '© OpenStreetMap contributors',
+    // Mention obligatoire pour utiliser la carte : https://www.openstreetmap.org/copyright
+    attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>',
     maxZoom: 19,
     crossOrigin: true
   }).addTo(map)
@@ -238,6 +260,8 @@ onMounted(() => {
   if (hasZoomControl) {
     L.control.zoom({ position: 'bottomright' }).addTo(map)
   }
+
+  map.attributionControl.setPrefix(false) // sans « Leaflet » ni drapeau
 
   chargersLayer = L.layerGroup().addTo(map)
   routeLayer = L.layerGroup().addTo(map)
@@ -270,6 +294,13 @@ onMounted(() => {
     for (const entry of entries) {
       if (entry.target === mapContainer.value) {
         map?.invalidateSize()
+        // Hauteur nulle : onglet Liste affiché, la carte est masquée
+        const height = entry.target.offsetHeight
+        if (height === 0 || height === mapHeight) continue
+        mapHeight = height
+        // Le résumé du trajet a changé la place disponible : recadrer, sauf si
+        // l'utilisateur a déplacé ou zoomé la carte entre-temps
+        if (showingWholeRoute && followUser && map?.getZoom() === fittedZoom) fitRoute()
       } else if (entry.target === sheetWrap.value) {
         sheetHeight.value = entry.target.offsetHeight
       }
@@ -322,7 +353,8 @@ watch(position, (pos) => {
     const previous = lastCameraPosition
     const moved = !previous || haversineDistance(previous.lat, previous.lng, pos.lat, pos.lng) > 300
     const onScreen = map.getBounds().pad(-0.20).contains([pos.lat, pos.lng])
-    if (moved || !onScreen) {
+    if (moved || (!onScreen && !showingWholeRoute)) {
+      showingWholeRoute = false
       map.panTo([pos.lat, pos.lng], { animate: false })
       lastCameraPosition = { lat: pos.lat, lng: pos.lng }
     }
@@ -330,6 +362,17 @@ watch(position, (pos) => {
 })
 
 watch([chargers, plannedStops], renderChargers)
+
+// Occupation reçue après l'ouverture de la bulle : la mettre à jour sur place
+watch(availability, () => {
+  const popup = chargerMarkers[inspectedCharger.value?.id]?.getPopup()
+  if (popup?.isOpen()) popup.update()
+})
+
+watch(driving, isDriving => {
+  if (isDriving) centerOnUser()
+  else fitRoute()
+}, { flush: 'post' })
 
 // Recentrer + ouvrir la bulle quand on choisit un arrêt ou une borne de la liste
 watch(focusStop, async (stop) => {
@@ -340,7 +383,8 @@ watch(focusStop, async (stop) => {
   map.invalidateSize()
   map.setView([stop.lat, stop.lng], 15, { animate: false })
   // Remonter la borne au-dessus du panneau des arrêts
-  if (sheetHeight.value) map.panBy([0, sheetHeight.value / 2], { animate: false })
+  const panelHeight = sheetWrap.value?.offsetHeight || 0
+  if (panelHeight) map.panBy([0, panelHeight / 2], { animate: false })
   chargerMarkers[stop.id]?.openPopup()
 })
 
@@ -351,6 +395,7 @@ const onSheetFocus = (stop) => {
 const centerOnUser = () => {
   if (map && position.value) {
     followUser = true
+    showingWholeRoute = false
     lastCameraPosition = { lat: position.value.lat, lng: position.value.lng }
     map.setView([position.value.lat, position.value.lng], 14)
   }
@@ -374,20 +419,22 @@ const centerOnUser = () => {
         <AppIcon name="alert" :size="15" />
         Bornes indisponibles · Réessayer
       </button>
-      <button v-else-if="chargers.length === 0" type="button" class="status-pill warn" @click="openOptions">
+      <button v-else-if="chargers.length === 0 && !noChargeNeeded" type="button" class="status-pill warn" @click="openOptions">
         <AppIcon name="sliders" :size="15" />
         Aucune borne · Modifier les filtres
       </button>
-      <div v-else class="status-pill charger-count" aria-live="polite" aria-atomic="true">
-        <AppIcon name="bolt" :size="15" />
+      <!-- Nombre déjà visible sur l'onglet Liste : annoncé seulement aux lecteurs d'écran -->
+      <div v-else class="sr-only" aria-live="polite" aria-atomic="true">
         {{ chargers.length }} borne{{ chargers.length > 1 ? 's' : '' }}
       </div>
+
+      <div v-if="speed > 0" class="status-pill">{{ Math.round(speed * 3.6) }} km/h</div>
 
       <div v-if="!isOnline" class="status-pill offline" role="status">
         <AppIcon name="offline" :size="15" />
         Hors-ligne<template v-if="restoredAt"> · trajet du {{ formatSavedAt(restoredAt) }}</template>
       </div>
-      <button v-else-if="restoredAt" type="button" class="status-pill" @click="refreshChargers">
+      <button v-else-if="restoredAt && !driving" type="button" class="status-pill" @click="refreshChargers">
         Trajet du {{ formatSavedAt(restoredAt) }} · Actualiser
       </button>
 
@@ -406,7 +453,7 @@ const centerOnUser = () => {
       <AppIcon name="locate" :size="22" />
     </button>
 
-    <div v-if="plannedStops.length > 0" ref="sheetWrap" class="sheet-wrap">
+    <div v-if="plannedStops.length > 0 && !driving" ref="sheetWrap" class="sheet-wrap">
       <StopsSheet :stops="plannedStops" @focus="onSheetFocus" />
     </div>
   </div>
@@ -462,24 +509,17 @@ button.status-pill {
   cursor: pointer;
 }
 
-.status-pill.charger-count {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--on-primary);
-}
-
 .status-pill.warn {
   color: var(--warning);
 }
 
 .status-pill.error {
-  color: #fca5a5;
+  color: var(--danger-text);
 }
 
 .status-pill.offline {
-  background: #3a2a0a;
-  border-color: rgba(245, 158, 11, 0.5);
-  color: #fcd34d;
+  border-color: var(--warning);
+  color: var(--warning);
 }
 
 .center-btn {
@@ -527,6 +567,17 @@ button.status-pill {
 </style>
 
 <style>
+.leaflet-container .leaflet-control-attribution {
+  padding: 0 6px;
+  border-radius: 6px 0 0 0;
+  background: rgba(255, 255, 255, 0.7);
+  font-size: 10px;
+}
+
+.leaflet-container .leaflet-control-attribution a {
+  color: #334155;
+}
+
 .user-marker .user-dot {
   width: 22px;
   height: 22px;
@@ -542,7 +593,7 @@ button.status-pill {
   justify-content: center;
   width: 30px;
   height: 30px;
-  background: #16a34a;
+  background: #334155;
   color: #fff;
   border: 2px solid white;
   border-radius: 50%;
@@ -553,7 +604,7 @@ button.status-pill {
 }
 
 .charger-marker .charger-dot.tesla {
-  background: #475569;
+  background: #7f1d1d;
 }
 
 .charger-marker .charger-dot.offline {
@@ -652,7 +703,7 @@ button.status-pill {
 }
 
 .popup .popup-title .operator {
-  color: var(--primary);
+  color: var(--text-muted);
   font-size: 13px;
   font-weight: 500;
 }
@@ -661,8 +712,8 @@ button.status-pill {
   flex-shrink: 0;
   padding: 5px 8px;
   border-radius: 8px;
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: var(--info-soft);
+  color: var(--info-text);
   font-size: 18px;
   font-weight: 800;
   line-height: 1;
@@ -710,8 +761,8 @@ button.status-pill {
 
 .popup .price {
   margin: 6px 0 0;
-  color: var(--warning);
-  font-size: 12px;
+  color: var(--text);
+  font-size: 13px;
 }
 
 .popup .popup-actions {

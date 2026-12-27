@@ -3,11 +3,13 @@ import { inject, computed, ref, onMounted, onUnmounted } from 'vue'
 import AppIcon from './AppIcon.js'
 import { version } from '../../package.json'
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'drive'])
 
 const maxAutonomy = inject('maxAutonomy')
 const winterMode = inject('winterMode')
 const winterFactor = inject('winterFactor')
+const reserveKm = inject('reserveKm')
+const motorwaySpeed = inject('motorwaySpeed')
 const roundTripMode = inject('roundTripMode')
 const onlyCCS = inject('onlyCCS')
 const excludeTesla = inject('excludeTesla')
@@ -17,6 +19,11 @@ const minPower = inject('minPower')
 const onlyOnRoute = inject('onlyOnRoute')
 const searchRadius = inject('searchRadius')
 const autonomy = inject('autonomy')
+const hasTrip = inject('hasTrip')
+const gpsState = inject('gpsState')
+const gpsLabel = inject('gpsLabel')
+const loading = inject('loading')
+const refreshChargers = inject('refreshChargers')
 
 const closeBtn = ref(null)
 
@@ -43,6 +50,12 @@ const commitMaxAutonomy = (e) => {
 const selectAll = (e) => {
   const el = e.target
   setTimeout(() => el.setSelectionRange(0, el.value.length), 0)
+}
+
+// Fermer le panneau : la progression s'affiche sur la carte
+const onRefresh = () => {
+  refreshChargers()
+  emit('close')
 }
 
 const onKeydown = (e) => {
@@ -107,6 +120,14 @@ onUnmounted(() => {
       <!-- Trajet -->
       <section class="option-section">
         <h3 class="section-title">Trajet</h3>
+        <button type="button" class="row toggle" :disabled="!hasTrip" @click="emit('drive')">
+          <span class="row-icon"><AppIcon name="navigation" :size="18" /></span>
+          <span class="row-text">
+            <span class="row-label">Ouvrir le mode conduite</span>
+            <span class="row-sub">{{ hasTrip ? "S'ouvre seul au-delà de 10 km/h, écran allumé" : "Choisis d'abord une destination" }}</span>
+          </span>
+        </button>
+
         <button
           type="button"
           class="row toggle winter"
@@ -119,7 +140,7 @@ onUnmounted(() => {
           <span class="row-text">
             <span class="row-label">Mode hiver</span>
             <span class="row-sub">
-              {{ winterMode ? `Novembre à mars · autonomie ramenée à ${winterPct} % (25 kWh/100 km)` : 'Désactivé automatiquement dès avril · réglage manuel possible' }}
+              {{ winterMode ? `Novembre à mars · autonomie après recharge ramenée à ${winterPct} %` : 'Désactivé automatiquement dès avril · réglage manuel possible' }}
             </span>
           </span>
           <span class="switch" aria-hidden="true" />
@@ -140,6 +161,26 @@ onUnmounted(() => {
           </span>
           <span class="switch" aria-hidden="true" />
         </button>
+
+        <label class="row filter-item">
+          <span class="row-text">
+            <span class="row-label">Vitesse sur autoroute</span>
+            <span class="row-sub">Change l'autonomie prévue après une recharge</span>
+          </span>
+          <select v-model.number="motorwaySpeed" class="select" aria-label="Vitesse sur autoroute">
+            <option v-for="speed in [110, 120, 130]" :key="speed" :value="speed">{{ speed }} km/h</option>
+          </select>
+        </label>
+
+        <label class="row filter-item">
+          <span class="row-text">
+            <span class="row-label">Réserve à l'arrivée</span>
+            <span class="row-sub">Gardée à chaque borne et à destination</span>
+          </span>
+          <select v-model.number="reserveKm" class="select" aria-label="Réserve à l'arrivée">
+            <option v-for="km in [10, 20, 30, 40, 50]" :key="km" :value="km">{{ km }} km</option>
+          </select>
+        </label>
 
         <label class="row filter-item">
           <span class="row-text">
@@ -172,6 +213,14 @@ onUnmounted(() => {
       <!-- Filtres bornes -->
       <section class="option-section filters">
         <h3 class="section-title">Bornes</h3>
+
+        <button type="button" class="row toggle" :disabled="loading" @click="onRefresh">
+          <span class="row-icon"><AppIcon name="refresh" :size="18" /></span>
+          <span class="row-text">
+            <span class="row-label">Rafraîchir les bornes</span>
+            <span class="row-sub gps-status" :class="gpsState">{{ gpsLabel }}</span>
+          </span>
+        </button>
 
         <label class="row filter-item">
           <span class="row-text">
@@ -396,13 +445,13 @@ onUnmounted(() => {
 }
 
 .toggle.winter.active .row-icon {
-  background: rgba(59, 130, 246, 0.2);
-  color: #7cb1ff;
+  background: var(--info-soft);
+  color: var(--info-text);
 }
 
 .toggle.roundtrip.active .row-icon {
-  background: rgba(139, 92, 246, 0.22);
-  color: #b9a1ff;
+  background: var(--info-soft);
+  color: var(--info-text);
 }
 
 .row-text {
@@ -422,6 +471,14 @@ onUnmounted(() => {
   color: var(--text-muted);
   font-size: 0.78rem;
   line-height: 1.3;
+}
+
+.gps-status.weak {
+  color: var(--warning);
+}
+
+.gps-status.off {
+  color: var(--danger);
 }
 
 /* Interrupteurs : bouton (trajet) et checkbox native (filtres) partagent le rendu */

@@ -43,8 +43,9 @@ test.describe('EV Finder App', () => {
     await expect(page.locator('.list-view')).toBeVisible({ timeout: 10000 })
   })
 
-  test('should have a refresh button in the header', async ({ page }) => {
-    await expect(page.locator('button[aria-label="Rafraîchir les bornes"]')).toBeVisible()
+  test('should have a refresh button in the options menu', async ({ page }) => {
+    await page.click('button[aria-label="Options"]')
+    await expect(page.getByRole('button', { name: /Rafraîchir les bornes/ })).toBeVisible()
   })
 
   test('should open the options menu', async ({ page }) => {
@@ -81,6 +82,9 @@ test.describe('Destination & autonomy', () => {
   })
 
   test('should set the autonomy from a preset and the -10 step', async ({ page }) => {
+    // Les pourcentages dépendent du mode hiver
+    await page.clock.setFixedTime(new Date('2026-07-15T12:00:00'))
+    await page.reload()
     await page.click('.autonomy-field')
     await page.click('.autonomy-editor .preset:has-text("50 %")')
     await page.click('.autonomy-editor button[aria-label="Retirer 10 km"]')
@@ -164,9 +168,11 @@ test.describe('Mobile Responsiveness', () => {
 
 test.describe('Offline trip', () => {
   const TRIP_STORAGE_KEY = 'ev-finder:last-trip'
-  const savedTrip = () => ({
+  const HOUR = 60 * 60 * 1000
+  // Plus de 6 h : proposé, pas rouvert automatiquement
+  const savedTrip = (age = 7 * HOUR) => ({
     version: 1,
-    savedAt: Date.now(),
+    savedAt: Date.now() - age,
     destination: { lat: 45.764, lng: 4.8357, name: 'Lyon, Métropole de Lyon' },
     destinationQuery: 'Lyon',
     selectedRouteIndex: 0,
@@ -194,6 +200,22 @@ test.describe('Offline trip', () => {
     await page.click('.resume-trip .resume-main')
     await expect(page.locator('.route-summary')).toContainText('465 km')
     await expect(page.locator('.search-input')).toHaveValue('Lyon')
+  })
+
+  test('rouvre seul un trajet récent, sauf si la destination a été effacée', async ({ page }) => {
+    await page.addInitScript(([key, trip]) => {
+      if (!sessionStorage.getItem('seeded')) {
+        localStorage.setItem(key, JSON.stringify(trip))
+        sessionStorage.setItem('seeded', '1')
+      }
+    }, [TRIP_STORAGE_KEY, savedTrip(HOUR)])
+    await page.goto('/')
+    await expect(page.locator('.route-summary')).toContainText('465 km')
+
+    await page.getByRole('button', { name: 'Effacer la destination' }).click()
+    await page.reload()
+    await expect(page.locator('.resume-trip')).toBeVisible()
+    await expect(page.locator('.route-summary')).toHaveCount(0)
   })
 
   test('should forget the saved trip', async ({ page }) => {
@@ -254,15 +276,17 @@ test.describe('Préférences Tesla et recharge', () => {
 })
 
 test.describe('Planification avec plafond de recharge', () => {
+  const START = { latitude: 46, longitude: 2.3522 }
+
   test.beforeEach(async ({ page, context }) => {
     // Hors saison hivernale : le mode hiver s'active seul du 1er novembre au 31 mars.
     await page.clock.setFixedTime(new Date('2026-07-15T12:00:00'))
     await context.grantPermissions(['geolocation'])
-    await context.setGeolocation(PARIS)
+    await context.setGeolocation(START)
     await page.addInitScript(() => {
       localStorage.setItem('ev-finder:last-trip', JSON.stringify({
         version: 1,
-        savedAt: Date.now(),
+        savedAt: Date.now() - 7 * 60 * 60 * 1000,
         destination: { lat: 48.9, lng: 2.3522, name: 'Destination test' },
         destinationQuery: 'Destination test',
         selectedRouteIndex: 0,
@@ -305,6 +329,46 @@ test.describe('Planification avec plafond de recharge', () => {
     await expect(page.locator('.charge-time-hint')).toContainText('25 min max')
     await expect(page.locator('.maps-note')).toContainText('navigation choisie calcule indépendamment')
     expect((await page.locator('.stop-item').allTextContents()).every(text => !text.includes('Tesla'))).toBeTruthy()
+  })
+
+  test.describe('sur iPhone', () => {
+    test.use({ viewport: { width: 395, height: 658 } })
+
+    test('laisse au moins 60 % de la hauteur à la carte, panneau replié', async ({ page }) => {
+      await expect(page.locator('.stops-list')).toBeHidden()
+      await expect(page.locator('.next-nav')).toBeVisible()
+      const map = await page.locator('.map').boundingBox()
+      const sheet = await page.locator('.sheet-wrap').boundingBox()
+      expect((sheet.y - map.y) / 658).toBeGreaterThan(0.6)
+    })
+
+    test('ouvre puis replie le panneau en glissant la poignée', async ({ page }) => {
+      const swipe = async (deltaY) => {
+        const box = await page.locator('.sheet-handle').boundingBox()
+        const y = box.y + box.height / 2
+        await page.mouse.move(100, y)
+        await page.mouse.down()
+        await page.mouse.move(100, y + deltaY, { steps: 4 })
+        await page.mouse.up()
+      }
+      await swipe(-80)
+      await expect(page.locator('.stops-list')).toBeVisible()
+      await swipe(60)
+      await expect(page.locator('.stops-list')).toBeHidden()
+      // Un simple appui doit encore fonctionner juste après un glissement
+      await page.locator('.sheet-handle').click()
+      await expect(page.locator('.stops-list')).toBeVisible()
+    })
+
+    test('garde le trajet visible après un signal GPS à l\'arrêt', async ({ page, context }) => {
+      await expect(page.locator('.sheet-wrap')).toBeVisible()
+      const destinationTop = async () => (await page.locator('.destination-marker').boundingBox()).y
+      await page.waitForTimeout(500)
+      const before = await destinationTop()
+      await context.setGeolocation({ ...START, latitude: START.latitude + 0.0001 })
+      await page.waitForTimeout(1000)
+      expect(Math.abs(await destinationTop() - before)).toBeLessThan(2)
+    })
   })
 
   test('signale un trajet non couvert si la limite devient trop courte', async ({ page }) => {

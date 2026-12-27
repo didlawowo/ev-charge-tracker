@@ -3,6 +3,8 @@ import { ref, watch, onUnmounted } from 'vue'
 export const TRIP_STORAGE_KEY = 'ev-finder:last-trip'
 const TRIP_STORAGE_VERSION = 1
 const TRIP_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+// iOS ferme l'app pendant la navigation dans Plans : un trajet récent se rouvre seul
+const AUTO_RESUME_MS = 6 * 60 * 60 * 1000
 
 const readSavedTrip = () => {
   try {
@@ -43,6 +45,15 @@ export function useOfflineTrip({
   // Date d'enregistrement du trajet affiché s'il vient du stockage, null pour des données fraîches
   const restoredAt = ref(null)
 
+  const store = (trip) => {
+    try {
+      localStorage.setItem(TRIP_STORAGE_KEY, JSON.stringify(trip))
+      savedTrip.value = trip
+    } catch {
+      // Quota dépassé ou stockage indisponible (navigation privée) : rien à enregistrer
+    }
+  }
+
   const saveTrip = () => {
     const trip = {
       version: TRIP_STORAGE_VERSION,
@@ -56,12 +67,7 @@ export function useOfflineTrip({
       })),
       chargers: chargers.value
     }
-    try {
-      localStorage.setItem(TRIP_STORAGE_KEY, JSON.stringify(trip))
-      savedTrip.value = trip
-    } catch {
-      // Quota dépassé ou stockage indisponible (navigation privée) : rien à enregistrer
-    }
+    store(trip)
   }
 
   // Enregistrer dès qu'un trajet et ses bornes ont fini de charger sans erreur
@@ -78,6 +84,8 @@ export function useOfflineTrip({
     if (!dest || !saved || dest.lat !== saved.lat || dest.lng !== saved.lng) {
       restoredAt.value = null
     }
+    // Destination effacée volontairement : proposer « Reprendre », sans rouvrir d'office
+    if (!dest && savedTrip.value) store({ ...savedTrip.value, closed: true })
   })
 
   const resumeTrip = () => {
@@ -93,6 +101,7 @@ export function useOfflineTrip({
     destination.value = trip.destination
     destinationQuery.value = trip.destinationQuery || trip.destination.name
     restoredAt.value = trip.savedAt
+    if (trip.closed) store({ ...trip, closed: false })
   }
 
   const forgetTrip = () => {
@@ -114,8 +123,9 @@ export function useOfflineTrip({
     window.removeEventListener('offline', onOffline)
   })
 
-  // App ouverte sans réseau (en voiture) : réafficher directement le dernier trajet
-  if (!isOnline.value && savedTrip.value) {
+  // App rouverte en route, ou sans réseau : réafficher directement le dernier trajet
+  const recent = savedTrip.value && !savedTrip.value.closed && Date.now() - savedTrip.value.savedAt < AUTO_RESUME_MS
+  if (savedTrip.value && (!isOnline.value || recent)) {
     resumeTrip()
   }
 

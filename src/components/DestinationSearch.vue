@@ -1,7 +1,6 @@
 <script setup>
 import { ref, watch, computed, onUnmounted } from 'vue'
 import AppIcon from './AppIcon.js'
-import AutonomyEditor from './AutonomyEditor.vue'
 import { formatSavedAt } from '../utils'
 
 const props = defineProps({
@@ -16,6 +15,8 @@ const props = defineProps({
   totalChargingMinutes: { type: Number, default: 0 },
   maxChargeMinutes: { type: Number, default: 25 },
   maxAutonomy: { type: Number, default: 470 },
+  autonomyEstimated: { type: Boolean, default: false },
+  remainingKm: { type: Number, default: 0 },
   usableRange: { type: Number, default: 0 },
   loading: { type: Boolean, default: false },
   roundTripMode: { type: Boolean, default: false },
@@ -26,7 +27,7 @@ const props = defineProps({
   savedTrip: { type: Object, default: null }
 })
 
-const emit = defineEmits(['search', 'select', 'clear', 'clearHistory', 'removeHistory', 'update:autonomy', 'selectRoute', 'resumeTrip', 'forgetTrip'])
+const emit = defineEmits(['search', 'select', 'clear', 'clearHistory', 'removeHistory', 'editAutonomy', 'selectRoute', 'resumeTrip', 'forgetTrip'])
 
 const savedTripSummary = computed(() => {
   const trip = props.savedTrip
@@ -120,12 +121,18 @@ const formatDuration = (seconds) => {
   return `${minutes} min`
 }
 
+// Aller-retour : même trajet dans les deux sens
+const drivingSeconds = (route) => props.roundTripMode ? route.duration * 2 : route.duration
+const totalDuration = computed(() => formatDuration(drivingSeconds(props.routeInfo) + props.totalChargingMinutes * 60))
+const infoOpen = ref(false)
+
 const formatKm = (meters) => `${Math.round(meters / 1000)} km`
 
 const tripStatus = computed(() => {
   if (!props.routeInfo) return null
-  const km = props.routeInfo.distance / 1000
-  if (km <= props.usableRange) return { kind: 'ok', label: 'Sans recharge' }
+  if (props.remainingKm <= props.usableRange) {
+    return { kind: 'ok', label: `Sans recharge, ${Math.round(props.autonomy - props.remainingKm)} km de marge` }
+  }
   const n = props.plannedStops.length
   if (n > 0) {
     const unreachable = props.plannedStops.some(s => s.unreachable)
@@ -140,8 +147,6 @@ const tripStatus = computed(() => {
 })
 
 const lowAutonomy = computed(() => props.autonomy <= Math.max(50, props.maxAutonomy * 0.15))
-
-const autonomyEditorOpen = ref(false)
 </script>
 
 <template>
@@ -186,27 +191,21 @@ const autonomyEditorOpen = ref(false)
           class="autonomy-field"
           :class="{ low: lowAutonomy }"
           aria-haspopup="dialog"
-          :aria-label="`Autonomie restante : ${autonomy} km. Modifier`"
-          @click="autonomyEditorOpen = true"
+          :aria-label="`Autonomie restante${autonomyEstimated ? ' estimée' : ''} : ${autonomy} km. Modifier`"
+          @click="emit('editAutonomy')"
         >
           <AppIcon name="battery" :size="20" class="autonomy-icon" />
           <span class="autonomy-text">
-            <span class="autonomy-caption">Autonomie</span>
             <span class="autonomy-value">
+              <span v-if="autonomyEstimated" class="autonomy-unit">≈</span>
               <strong class="autonomy-number">{{ autonomy }}</strong>
               <span class="autonomy-unit">km</span>
             </span>
           </span>
         </button>
-      </div>
 
-      <AutonomyEditor
-        v-if="autonomyEditorOpen"
-        :model-value="autonomy"
-        :max="maxAutonomy"
-        @update:model-value="val => emit('update:autonomy', val)"
-        @close="autonomyEditorOpen = false"
-      />
+        <slot name="actions" />
+      </div>
 
       <div
         v-if="showResults"
@@ -292,34 +291,55 @@ const autonomyEditorOpen = ref(false)
     <div v-if="routeInfo" class="route-summary">
       <div class="route-stats-main">
         <span class="route-stat">
-          <AppIcon name="route" :size="16" />
           {{ formatKm(routeInfo.distance) }}<span v-if="roundTripMode" class="x2">× 2</span>
         </span>
-        <span class="route-stat">
-          <AppIcon name="clock" :size="16" />
-          {{ formatDuration((roundTripMode ? routeInfo.duration * 2 : routeInfo.duration) + totalChargingMinutes * 60) }}
-        </span>
-        <span v-if="tripStatus" class="trip-badge" :class="tripStatus.kind">{{ tripStatus.label }}</span>
-      </div>
-      <p v-if="totalChargingMinutes > 0" class="charge-time-hint">
-        Durée estimée avec ≈ {{ totalChargingMinutes }} min de recharge ({{ maxChargeMinutes }} min max par arrêt).
-      </p>
 
-      <!-- Itinéraires alternatifs -->
-      <div v-if="alternativeRoutes.length > 1" class="alternative-routes" role="radiogroup" aria-label="Choix de l'itinéraire">
+        <!-- La recharge n'est calculée que pour l'itinéraire choisi : les autres
+             affichent leur temps de route, suivi de « + éclair ». -->
+        <div v-if="alternativeRoutes.length > 1" class="alternative-routes" role="radiogroup" aria-label="Choix de l'itinéraire">
+          <button
+            v-for="(route, index) in alternativeRoutes"
+            :key="route.id"
+            type="button"
+            role="radio"
+            :aria-checked="index === selectedRouteIndex"
+            :aria-label="`${index === 0 ? 'Principal' : `Alternatif ${index}`}, ${formatKm(route.distance)}, ${index === selectedRouteIndex ? totalDuration : formatDuration(drivingSeconds(route)) + (totalChargingMinutes > 0 ? ' hors recharge' : '')}`"
+            class="route-option"
+            :class="{ active: index === selectedRouteIndex }"
+            @click="emit('selectRoute', index)"
+          >
+            <span class="route-label">{{ index === 0 ? 'Principal' : `Alt. ${index}` }}</span>
+            <span v-if="index === selectedRouteIndex" class="route-stats">{{ totalDuration }}</span>
+            <span v-else class="route-stats">{{ formatDuration(drivingSeconds(route)) }}<template v-if="totalChargingMinutes > 0"> + <AppIcon name="bolt" :size="11" /></template></span>
+          </button>
+        </div>
+        <span v-else class="route-stat">
+          <AppIcon name="clock" :size="16" />
+          {{ totalDuration }}
+        </span>
+
         <button
-          v-for="(route, index) in alternativeRoutes"
-          :key="route.id"
+          v-if="plannedStops.length > 0"
           type="button"
-          role="radio"
-          :aria-checked="index === selectedRouteIndex"
-          class="route-option"
-          :class="{ active: index === selectedRouteIndex }"
-          @click="emit('selectRoute', index)"
+          class="info-btn"
+          aria-label="Détail de l'estimation"
+          :aria-expanded="infoOpen"
+          @click="infoOpen = !infoOpen"
         >
-          <span class="route-label">{{ index === 0 ? 'Principal' : `Alternatif ${index}` }}</span>
-          <span class="route-stats">{{ formatKm(route.distance) }} · {{ formatDuration(route.duration) }}</span>
+          <AppIcon name="info" :size="20" />
         </button>
+      </div>
+
+      <!-- Le nombre d'arrêts est déjà dans le panneau : seuls les autres états sont rappelés ici -->
+      <span v-if="tripStatus && tripStatus.kind !== 'stops'" class="trip-badge" :class="tripStatus.kind">{{ tripStatus.label }}</span>
+
+      <div v-if="plannedStops.length > 0" v-show="infoOpen" class="trip-info">
+        <p v-if="totalChargingMinutes > 0" class="charge-time-hint">
+          Durée estimée avec ≈ {{ totalChargingMinutes }} min de recharge ({{ maxChargeMinutes }} min max par arrêt).
+        </p>
+        <p class="maps-note">
+          L'application de navigation choisie calcule indépendamment l'heure d'arrivée. EV Finder limite les recharges à la durée configurée.
+        </p>
       </div>
 
       <!-- Analyse aller-retour -->
@@ -472,11 +492,6 @@ const autonomyEditorOpen = ref(false)
   line-height: 1.1;
 }
 
-.autonomy-caption {
-  font-size: 0.68rem;
-  color: var(--text-muted);
-}
-
 .autonomy-value {
   display: flex;
   align-items: baseline;
@@ -596,19 +611,19 @@ const autonomyEditorOpen = ref(false)
 .route-summary {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
+  gap: 4px;
+  margin-top: 6px;
 }
 
 .route-stats-main {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 10px;
   font-size: 0.95rem;
 }
 
 .route-stat {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -620,7 +635,24 @@ const autonomyEditorOpen = ref(false)
   color: var(--text-muted);
 }
 
-.charge-time-hint {
+.info-btn {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 0 -10px 0 auto;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.trip-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   color: var(--text-muted);
   font-size: 0.75rem;
   line-height: 1.35;
@@ -633,7 +665,7 @@ const autonomyEditorOpen = ref(false)
 }
 
 .trip-badge {
-  margin-left: auto;
+  align-self: flex-start;
   padding: 4px 10px;
   border-radius: 999px;
   font-size: 0.8rem;
@@ -641,21 +673,18 @@ const autonomyEditorOpen = ref(false)
 }
 
 .trip-badge.ok {
-  background: var(--primary-soft);
-  color: var(--primary);
-}
-
-.trip-badge.stops {
-  background: rgba(59, 130, 246, 0.18);
-  color: #7cb1ff;
+  background: var(--info-soft);
+  color: var(--info-text);
 }
 
 .trip-badge.warn {
-  background: rgba(245, 158, 11, 0.16);
+  background: var(--warning-soft);
   color: var(--warning);
 }
 
 .alternative-routes {
+  flex: 1;
+  min-width: 0;
   display: flex;
   gap: 6px;
   overflow-x: auto;
@@ -671,8 +700,8 @@ const autonomyEditorOpen = ref(false)
   display: flex;
   align-items: baseline;
   gap: 6px;
-  min-height: 36px;
-  padding: 7px 12px;
+  min-height: 44px;
+  padding: 11px 10px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -694,6 +723,7 @@ const autonomyEditorOpen = ref(false)
 
 .route-stats {
   font-size: 0.75rem;
+  white-space: nowrap;
   opacity: 0.85;
   font-variant-numeric: tabular-nums;
 }
@@ -708,12 +738,12 @@ const autonomyEditorOpen = ref(false)
 }
 
 .roundtrip-analysis.success {
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: var(--info-soft);
+  color: var(--info-text);
 }
 
 .roundtrip-analysis.warning {
-  background: rgba(245, 158, 11, 0.14);
+  background: var(--warning-soft);
   color: var(--warning);
 }
 
@@ -801,5 +831,22 @@ const autonomyEditorOpen = ref(false)
   border-radius: 12px;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+/* Téléphone en paysage : trajet à droite de la recherche */
+@media (orientation: landscape) and (max-height: 500px) {
+  .destination-search {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .search-area,
+  .route-summary,
+  .resume-trip {
+    flex: 1;
+    min-width: 0;
+    margin-top: 0;
+  }
 }
 </style>

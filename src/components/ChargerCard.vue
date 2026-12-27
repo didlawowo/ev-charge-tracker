@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, ref } from 'vue'
-import { navigationUrl, navigationLabel, maxCcsPower, formatDistance } from '../utils'
+import { navigationUrl, navigationLabel, maxCcsPower, formatDistance, availabilityLabel, isFull, priceLabel } from '../utils'
 import AppIcon from './AppIcon.js'
 
 const props = defineProps({
@@ -13,6 +13,7 @@ const props = defineProps({
 const preferredNavigation = inject('preferredNavigation', ref('apple'))
 const plannedStops = inject('plannedStops', ref([]))
 const focusOnMap = inject('focusOnMap', null)
+const availability = inject('availability')
 
 const navUrl = computed(() => navigationUrl(preferredNavigation.value, props.charger))
 const navLabel = computed(() => navigationLabel(preferredNavigation.value))
@@ -25,6 +26,10 @@ const powerClass = computed(() => {
   if (maxPower.value >= 50) return 'fast'
   return 'slow'
 })
+
+const status = computed(() => availability.value[props.charger.id])
+const points = computed(() => availabilityLabel(status.value, props.charger))
+const price = computed(() => priceLabel(status.value, props.charger))
 
 const stopNumber = computed(() =>
   plannedStops.value.find(s => s.id === props.charger.id)?.stopNumber ?? null
@@ -59,8 +64,8 @@ const place = computed(() => props.charger.town || props.charger.address)
           <span v-if="!charger.isOperational" class="tag off">Hors service</span>
           <span v-if="charger.roadAccess === 'unknown'" class="tag off">Accès non vérifié</span>
           <span v-if="charger.roadAccess === 'routable' && charger.roadDetourMinutes > 0" class="tag">Détour ≈ {{ charger.roadDetourMinutes }} min</span>
-          <span v-if="charger.numberOfPoints" class="tag">{{ charger.numberOfPoints }} point{{ charger.numberOfPoints > 1 ? 's' : '' }}</span>
-          <span v-if="charger.usageCost" class="tag price">{{ charger.usageCost }}</span>
+          <span v-if="points" class="tag" :class="{ full: isFull(status) }">{{ points }}</span>
+          <span v-if="price" class="tag price">{{ price }}</span>
         </span>
       </span>
 
@@ -136,13 +141,13 @@ const place = computed(() => props.charger.town || props.charger.address)
 }
 
 .power-badge.ultra {
-  background: var(--primary);
-  color: var(--on-primary);
+  background: var(--info);
+  color: #fff;
 }
 
 .power-badge.fast {
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: var(--info-soft);
+  color: var(--info-text);
 }
 
 .power-badge.slow,
@@ -198,18 +203,23 @@ const place = computed(() => props.charger.town || props.charger.address)
 }
 
 .tag.stop {
-  background: rgba(59, 130, 246, 0.2);
-  color: #9cc2ff;
+  background: var(--info-soft);
+  color: var(--info-text);
 }
 
 .tag.off {
-  background: rgba(239, 68, 68, 0.16);
-  color: #fca5a5;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.tag.full {
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 
 .tag.price {
   max-width: 100%;
-  color: var(--warning);
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
