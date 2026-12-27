@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { matchPoints, summarize } from '../../src/composables/useAvailability.js'
+import { selectPoints } from '../../netlify/functions/irve.js'
 import { availabilityLabel, isFull, priceLabel } from '../../src/utils.js'
 
 // page.route ne voit pas les requêtes qui passent par le service worker
@@ -37,8 +38,17 @@ test.describe('Rapprochement avec la base nationale IRVE', () => {
     expect(isFull(full)).toBe(true)
     // Un point sans information interdit d'affirmer que la station est pleine
     expect(isFull(summarize(['A', 'B'], [row('A', 'occupe', '08:50:00')], now))).toBe(false)
-    // Station muette depuis plus d'un jour : état inconnu
+    // Station muette depuis plus de 12 h : état inconnu
     expect(summarize(['A'], [row('A', 'libre', '07:00:00')], now + 48 * HOUR)).toMatchObject({ free: 0, unknown: 1 })
+  })
+
+  test('extrait du flux national les seuls points demandés', () => {
+    const csv = 'id_pdc_itinerance,etat_pdc,occupation_pdc,horodatage,etat_prise_type_2\r\n' +
+      'A,en_service,occupe,2026-12-27 10:15:01+00:00,\r\nAB,en_service,libre,2026-12-27 10:00:00+00:00,\r\n'
+    expect(selectPoints(csv, ['A'])).toEqual([
+      { id_pdc_itinerance: 'A', etat_pdc: 'en_service', occupation_pdc: 'occupe', horodatage: '2026-12-27 10:15:01+00:00' }
+    ])
+    expect(() => selectPoints('autre,colonnes\n', ['A'])).toThrow()
   })
 
   test('affiche le nombre de points et le meilleur prix connu', () => {
@@ -54,9 +64,9 @@ test.describe('En route', () => {
   // Trajet plein nord de 322 km, un point GPS tous les 1,1 km
   const seed = async (page, autonomy) => {
     await page.clock.setFixedTime(SUMMER)
-    await page.route('**/tabular-api.data.gouv.fr/**', async route => {
+    await page.route(/tabular-api\.data\.gouv\.fr|netlify\/functions\/irve/, async route => {
       const url = new URL(route.request().url())
-      const ids = url.searchParams.get('id_pdc_itinerance__in')
+      const ids = url.searchParams.get('ids')
       const lat = Number(url.searchParams.get('consolidated_latitude__greater')) + 0.005
       // Borne A : pleine. Borne de secours : un point libre sur deux.
       const data = ids

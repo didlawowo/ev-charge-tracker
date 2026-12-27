@@ -1,17 +1,17 @@
 import { ref, watch, onUnmounted } from 'vue'
 import { haversineDistance } from '../utils'
 
-// Base nationale IRVE (Point d'Accès National), interrogée via l'API tabulaire de data.gouv.fr :
-// https://www.data.gouv.fr/datasets/685965d0ab901919e14a4a1b
-const API = 'https://tabular-api.data.gouv.fr/api/resources'
-const STATIC_RESOURCE = '4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8'
-const DYNAMIC_RESOURCE = '89185b1f-f958-4c5b-9282-399a66ecee97'
+// Base nationale IRVE : https://www.data.gouv.fr/datasets/685965d0ab901919e14a4a1b
+// Caractéristiques des points : API tabulaire, copie de la nuit (suffisant, elles changent peu).
+const STATIC_API = 'https://tabular-api.data.gouv.fr/api/resources/4ca78c71-4ea4-475d-bd3a-d4aef88f7bf8/data/'
+// Occupation : flux en direct, filtré par notre fonction (netlify/functions/irve.js).
+const LIVE_API = '/.netlify/functions/irve'
 const PAGE_SIZE = 50 // maximum accepté par l'API
-const IDS_PER_REQUEST = 20 // un même point peut apparaître sur plusieurs lignes
+const IDS_PER_REQUEST = 200
 const MATCH_RADIUS_M = 500
 const MIN_POWER_KW = 50
 const REFRESH_MS = 2 * 60 * 1000
-const MAX_AGE_MS = 24 * 60 * 60 * 1000
+const MAX_AGE_MS = 12 * 60 * 60 * 1000
 const MAX_PARALLEL = 4
 
 // Mots trop courants pour prouver que deux fiches décrivent le même opérateur
@@ -52,7 +52,7 @@ export function summarize(ids, rows, now = Date.now()) {
   const result = { total: ids.length, free: 0, busy: 0, down: 0, unknown: 0, updatedAt: null }
   const updatedAt = Math.max(0, ...ids.map(id => latest.get(id)?.time ?? 0))
   // Un point peut rester libre longtemps sans nouveau message ; mais si toute la
-  // station est muette depuis un jour, son état n'est plus fiable.
+  // station est muette depuis 12 h, son état n'est plus fiable.
   if (now - updatedAt > MAX_AGE_MS) return { ...result, unknown: ids.length }
   result.updatedAt = updatedAt
   for (const id of ids) {
@@ -65,8 +65,8 @@ export function summarize(ids, rows, now = Date.now()) {
   return result
 }
 
-const query = async (resource, params) => {
-  const response = await fetch(`${API}/${resource}/data/?${new URLSearchParams({ ...params, page_size: PAGE_SIZE })}`)
+const query = async (url, params) => {
+  const response = await fetch(`${url}?${new URLSearchParams(params)}`)
   if (!response.ok) throw new Error('Base IRVE indisponible')
   return (await response.json()).data || []
 }
@@ -82,7 +82,8 @@ export function useAvailability(stations) {
 
   const findPoints = async (charger) => {
     if (matches.has(charger.id)) return
-    const rows = await query(STATIC_RESOURCE, {
+    const rows = await query(STATIC_API, {
+      page_size: PAGE_SIZE,
       consolidated_latitude__greater: (charger.lat - 0.005).toFixed(5),
       consolidated_latitude__less: (charger.lat + 0.005).toFixed(5),
       consolidated_longitude__greater: (charger.lng - 0.007).toFixed(5),
@@ -117,7 +118,7 @@ export function useAvailability(stations) {
       const chunks = []
       for (let i = 0; i < ids.length; i += IDS_PER_REQUEST) chunks.push(ids.slice(i, i + IDS_PER_REQUEST))
       const answers = await Promise.allSettled(
-        chunks.map(chunk => query(DYNAMIC_RESOURCE, { id_pdc_itinerance__in: chunk.join(',') }))
+        chunks.map(chunk => query(LIVE_API, { ids: chunk.join(',') }))
       )
       const rows = answers.flatMap(answer => answer.status === 'fulfilled' ? answer.value : [])
 

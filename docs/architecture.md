@@ -48,7 +48,8 @@
 | API | Purpose | Cache Duration |
 |-----|---------|----------------|
 | OpenChargeMap | Charger data | 5 min (Workbox) |
-| IRVE national database (data.gouv.fr tabular API) | Points, occupancy, price | Not cached |
+| IRVE static data (data.gouv.fr tabular API) | Points, power, price; copy made every night | Not cached |
+| IRVE live feed, through `netlify/functions/irve.js` | Occupancy; the 10 MB national CSV is filtered on the server | 1 min |
 | OSRM | Route calculation and directional access matrix | 1 hour |
 | Photon/Komoot | Address search | 1 day |
 | OpenStreetMap | Map tiles (viewed only) | 7 days |

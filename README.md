@@ -114,7 +114,9 @@ Les mêmes commandes existent via [Task](https://taskfile.dev) (`task lint`,
 Le build produit un site statique dans `dist/`. `netlify.toml` fournit une
 configuration prête à l'emploi (build `npm run build`, publication `dist/`,
 redirection SPA vers `/index.html`) ; tout hébergeur statique capable de servir
-une SPA convient.
+une SPA convient. L'occupation des bornes en direct passe par la fonction
+`netlify/functions/irve.js` : sur un autre hébergeur, l'application fonctionne mais
+n'affiche que le nombre de points.
 
 La clé `VITE_OPENCHARGE_API_KEY` se définit dans les variables d'environnement de
 la plateforme d'hébergement, jamais dans le dépôt. Les releases publiées par la
