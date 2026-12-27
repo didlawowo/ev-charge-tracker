@@ -41,6 +41,7 @@ const ICONS = {
     ['path', { d: 'M8 19h8.5a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7H16' }]
   ],
   clock: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 7v5l3 2' }]],
+  info: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 11v5M12 8v.01' }]],
   pin: [['path', { d: 'M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z' }], ['circle', { cx: 12, cy: 10, r: 2.5 }]]
 }
 

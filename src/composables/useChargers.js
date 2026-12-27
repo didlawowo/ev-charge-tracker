@@ -8,16 +8,19 @@ export function useChargers(position, heading, destination, getFreshPosition = n
   const chargers = ref([])
   const loading = ref(false)
   const error = ref(null)
-  const searchRadius = ref(50000) // metres (50 km par défaut)
-  const onlyOnRoute = ref(true)
-  const minPower = ref(100) // kW
-  const onlyCCS = ref(true)
+  const parseBoolean = value => value === 'true' ? true : value === 'false' ? false : undefined
+  const searchRadius = useStoredSetting('ev-finder:search-radius', 50000, value => {
+    const meters = Number(value)
+    return meters >= 5000 && meters <= 100000 ? meters : undefined
+  }) // metres (50 km par défaut)
+  const onlyOnRoute = useStoredSetting('ev-finder:only-on-route', true, parseBoolean)
+  const minPower = useStoredSetting('ev-finder:min-power', 100, value => {
+    const power = Number(value)
+    return [0, 50, 100, 150, 300].includes(power) ? power : undefined
+  }) // kW
+  const onlyCCS = useStoredSetting('ev-finder:only-ccs', true, parseBoolean)
   // Exclure Tesla dès le premier lancement ; l'utilisateur peut réactiver le réseau.
-  const excludeTesla = useStoredSetting('ev-finder:exclude-tesla', true, value => {
-    if (value === 'true') return true
-    if (value === 'false') return false
-    return undefined
-  })
+  const excludeTesla = useStoredSetting('ev-finder:exclude-tesla', true, parseBoolean)
   const routeGeometry = ref(null)
   const routeInfo = ref(null)
   const alternativeRoutes = ref([]) // Itinéraires alternatifs

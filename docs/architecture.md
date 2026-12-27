@@ -16,10 +16,13 @@
 |------------|---------|
 | `useGeolocation` | Real-time GPS tracking with `watchPosition()` |
 | `useChargers` | Fetches from OpenChargeMap API, handles filtering and deduplication |
+| `useAutonomy` | Remaining range, stored on the device and decreased by the distance driven (estimate until the driver enters a new value) |
+| `useAvailability` | Number of points, occupancy and price from the national IRVE database, for recommended stops, their backups, the open popup and the top of the list |
+| `useDrivingMode` | Simplified screen above 10 km/h with a trip, screen wake lock |
 | `useDestination` | Address autocomplete via Photon/Komoot API |
 | `useRoute` | Route calculation via OSRM |
 | `useTripPlanner` | Greedy algorithm for optimal charging stops (accounts for winter consumption) |
-| `useOfflineTrip` | Saves the last computed trip (routes + chargers) to localStorage, restores it offline or on "Reprendre" |
+| `useOfflineTrip` | Saves the last computed trip (routes + chargers) to localStorage; reopens it by itself offline or when less than 6 h old, otherwise on "Reprendre" |
 | `usePwaInstall` | Install prompt handling |
 | `useRecentDestinations` | Last 10 destinations in localStorage, accent-insensitive matching |
 | `useRouteAccess` | Checks directional road access to corridor chargers via the OSRM table API (one-way roads, motorway areas) |
@@ -30,6 +33,8 @@
 
 - **MapView**: Leaflet map, SVG / numbered stop markers, status pills (count, loading, offline)
 - **StopsSheet**: Collapsible bottom sheet of recommended charging stops over the map
+- **DrivingView**: Next stop, distance, battery on arrival, occupancy and backup charger while driving
+- **TripTimeline**: Estimated battery at each step of the trip
 - **ListView**: Scrollable charger list with empty/error states
 - **ChargerCard**: Charger card (power badge, distance, navigation links); tap opens it on the map
 - **DestinationSearch**: Address search, remaining range chip, route summary, resume last trip
@@ -43,6 +48,7 @@
 | API | Purpose | Cache Duration |
 |-----|---------|----------------|
 | OpenChargeMap | Charger data | 5 min (Workbox) |
+| IRVE national database (data.gouv.fr tabular API) | Points, occupancy, price | Not cached |
 | OSRM | Route calculation and directional access matrix | 1 hour |
 | Photon/Komoot | Address search | 1 day |
 | OpenStreetMap | Map tiles (viewed only) | 7 days |
@@ -54,4 +60,7 @@
 - **Winter mode**: consumption goes from 19 to 25 kWh/100 km (−24% effective range); seasonal default, see `useSeasonalWinterMode`
 - **Connection type mapping**: handles both ID-based and title-based identification from OpenChargeMap
 - **Offline support**: the last trip is persisted by `useOfflineTrip`; Workbox caches API responses (NetworkFirst) and viewed map tiles (CacheFirst, 7 days). Never pre-download tiles from `tile.openstreetmap.org`: forbidden by the OSM tile usage policy
+- **IRVE matching**: OpenChargeMap and IRVE share no identifier; `matchPoints` compares position and operator name, and returns nothing when the operator differs
+- **Prices**: IRVE, then OpenChargeMap, then `src/data/indicativePrices.js` (dated, always labelled as indicative)
+- **Colours**: green is reserved for actions and selection, blue for the trip; light theme follows the system
 - **Toll avoidance**: removed — the public OSRM server rejects `exclude=toll`
