@@ -377,11 +377,14 @@ export function useChargers(position, heading, destination, getFreshPosition = n
       return
     }
 
-    clearTimeout(fetchTimeout)
-    // Indiquer le chargement dès maintenant : sinon « Aucune borne » s'affiche pendant le debounce
+    // Recherche déjà prévue : ne pas la repousser, sinon un GPS qui envoie un point
+    // par seconde l'empêcherait de partir
+    if (fetchTimeout !== null) return
+    // Indiquer le chargement dès maintenant : sinon « Aucune borne » s'affiche pendant l'attente
     loading.value = true
     fetchTimeout = setTimeout(() => {
-      fetchChargers(newPos.lat, newPos.lng)
+      fetchTimeout = null
+      if (!destination?.value) fetchChargers(position.value.lat, position.value.lng)
     }, 1000)
   }, { immediate: true })
 
@@ -422,6 +425,7 @@ export function useChargers(position, heading, destination, getFreshPosition = n
     clearTimeout(rerouteTimeout)
     lastRouteStart = position?.value ? { lat: position.value.lat, lng: position.value.lng } : null
     clearTimeout(fetchTimeout)
+    fetchTimeout = null
     clearTimeout(filterTimeout)
     // Empêche syncDestination de relancer le calcul quand la destination sera réassignée
     lastDestId = `${dest.lat}-${dest.lng}`

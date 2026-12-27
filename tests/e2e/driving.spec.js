@@ -159,6 +159,20 @@ test.describe('En route', () => {
     await expect(page.locator('.stop-backup').first()).toContainText('Fastned Aire Secours')
   })
 
+  test('cherche les bornes autour de soi même si le GPS envoie un point par seconde', async ({ page }) => {
+    await page.addInitScript(() => {
+      navigator.geolocation.watchPosition = ok => {
+        const send = () => ok({ coords: { latitude: 47, longitude: 5, accuracy: 5, speed: null, heading: null }, timestamp: Date.now() })
+        send()
+        return setInterval(send, 500)
+      }
+    })
+    await page.goto('/')
+    // Avec ou sans clé API, la recherche doit aboutir : bornes, aucune borne ou erreur
+    await expect(page.locator('.map-container')).toBeVisible()
+    await expect(page.locator('.map-status')).not.toContainText('Recherche des bornes', { timeout: 6000 })
+  })
+
   test('mémorise les filtres', async ({ page }) => {
     await seed(page, 110)
     await page.getByRole('button', { name: 'Options' }).click()
