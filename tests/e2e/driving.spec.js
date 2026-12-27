@@ -23,7 +23,8 @@ test.describe('Rapprochement avec la base nationale IRVE', () => {
       point('B', 47, 6, { prise_type_combo_ccs: false }),
       point('C', 47, 6, { puissance_nominale: 22 }),
       point('D', 47, 6, { nom_enseigne: 'IONITY GMBH', nom_operateur: 'IONITY' }),
-      point('E', 47.02, 6)
+      point('E', 47.02, 6),
+      point('F', 47.002, 6) // même opérateur, aire d'en face à 220 m
     ]
     expect(matchPoints(charger, rows).map(row => row.id_pdc_itinerance)).toEqual(['A'])
   })

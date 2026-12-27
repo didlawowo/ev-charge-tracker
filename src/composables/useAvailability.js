@@ -9,6 +9,7 @@ const LIVE_API = '/.netlify/functions/irve'
 const PAGE_SIZE = 50 // maximum accepté par l'API
 const IDS_PER_REQUEST = 200
 const MATCH_RADIUS_M = 500
+const SAME_STATION_M = 80
 const MIN_POWER_KW = 50
 const REFRESH_MS = 2 * 60 * 1000
 const MAX_AGE_MS = 12 * 60 * 60 * 1000
@@ -32,12 +33,19 @@ const words = (text) => new Set(
  */
 export function matchPoints(charger, rows) {
   const names = words(`${charger.operator} ${charger.name}`)
-  return rows.filter(row =>
+  const distance = (from, row) => haversineDistance(from.lat, from.lng, row.consolidated_latitude, row.consolidated_longitude)
+  const candidates = rows.filter(row =>
     row.prise_type_combo_ccs === true &&
     Number(row.puissance_nominale) >= MIN_POWER_KW &&
-    haversineDistance(charger.lat, charger.lng, row.consolidated_latitude, row.consolidated_longitude) <= MATCH_RADIUS_M &&
+    distance(charger, row) <= MATCH_RADIUS_M &&
     [...words(`${row.nom_enseigne} ${row.nom_operateur}`)].some(word => names.has(word))
   )
+  if (candidates.length === 0) return []
+  // Autoroute : le même opérateur équipe souvent l'aire d'en face, inaccessible dans notre
+  // sens. Ne compter que la station la plus proche de la borne.
+  const nearest = candidates.reduce((best, row) => distance(charger, row) < distance(charger, best) ? row : best)
+  const station = { lat: nearest.consolidated_latitude, lng: nearest.consolidated_longitude }
+  return candidates.filter(row => distance(station, row) <= SAME_STATION_M)
 }
 
 /** Compte les points libres, occupés et inconnus d'une station. */
