@@ -107,6 +107,9 @@ const {
   maxChargeMinutes,
   totalChargingMinutes,
   winterFactor,
+  reserveKm,
+  motorwaySpeed,
+  fullKm,
   currentUsableRange,
   plannedStops,
   roundTripAnalysis,
@@ -211,6 +214,8 @@ provide('hasTrip', computed(() => Boolean(routeInfo.value)))
 provide('plannedStops', plannedStops)
 provide('winterMode', winterMode)
 provide('winterFactor', winterFactor)
+provide('reserveKm', reserveKm)
+provide('motorwaySpeed', motorwaySpeed)
 provide('roundTripMode', roundTripMode)
 provide('maxChargeMinutes', maxChargeMinutes)
 provide('preferredNavigation', preferredNavigation)
@@ -335,6 +340,7 @@ startTracking()
       v-if="autonomyEditorOpen"
       :model-value="autonomy"
       :max="maxAutonomy"
+      :full="fullKm"
       @update:model-value="setAutonomy"
       @close="autonomyEditorOpen = false"
     />

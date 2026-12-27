@@ -29,9 +29,8 @@ const readAnchor = () => {
  * Autonomie restante, conservée entre deux ouvertures et diminuée des km parcourus.
  * C'est une ESTIMATION dès que la voiture a roulé : `estimated` permet de l'afficher.
  * @param {import('vue').Ref} position - dernier point GPS { lat, lng, timestamp, accuracy }
- * @param {import('vue').Ref<number>} winterFactor - en hiver, 1 km de route coûte plus d'1 km affiché
  */
-export function useAutonomy(position, winterFactor) {
+export function useAutonomy(position) {
   const autonomy = useStoredSetting('ev-finder:autonomy', 100, numberBetween(0, 999))
   const maxAutonomy = useStoredSetting('ev-finder:max-autonomy', 470, numberBetween(100, 470))
   const estimated = useStoredSetting('ev-finder:autonomy-estimated', false, value => value === 'true')
@@ -68,11 +67,11 @@ export function useAutonomy(position, winterFactor) {
     if (meters >= GAP_M) pendingMeters += meters * GAP_FACTOR
     else if (speed >= MIN_SPEED_MS) pendingMeters += meters
 
-    const used = Math.floor(pendingMeters / 1000 / winterFactor.value)
+    const used = Math.floor(pendingMeters / 1000)
     if (used >= 1) {
       autonomy.value = Math.max(0, autonomy.value - used)
       estimated.value = true
-      pendingMeters -= used * 1000 * winterFactor.value
+      pendingMeters -= used * 1000
     }
     moveAnchor(pos, pendingMeters)
   }, { immediate: true })

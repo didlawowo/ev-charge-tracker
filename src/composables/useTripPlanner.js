@@ -13,7 +13,11 @@ export function useTripPlanner(filteredChargers, routeGeometry, routeInfo, posit
     return [10, 15, 20, 25, 30, 40, 45, 60].includes(minutes) ? minutes : undefined
   })
   const chargeTarget = 0.80 // On recharge jusqu'à 80% (optimal sur borne rapide)
-  const safetyMargin = 0.10 // 10% de marge de sécurité (on s'arrête à 10% restant)
+  // Km gardés à chaque arrivée, borne ou destination
+  const reserveKm = useStoredSetting('ev-finder:reserve-km', 20, value => {
+    const km = Number(value)
+    return [10, 20, 30, 40, 50].includes(km) ? km : undefined
+  })
   const showChargersThreshold = 0.70 // Afficher les bornes à partir de 70% d'autonomie utilisée (30% restant)
 
   // Consommation en kWh/100km
@@ -25,18 +29,26 @@ export function useTripPlanner(filteredChargers, routeGeometry, routeInfo, posit
     return winterMode.value ? normalConsumption / winterConsumption : 1
   })
 
-  // autonomy : km RESTANTS affichés par la voiture ; maxAutonomy : km batterie pleine
-  const { autonomy, maxAutonomy, estimated: autonomyEstimated, setAutonomy } = useAutonomy(position, winterFactor)
+  // Vitesse sur autoroute. Référence 110 km/h ; Ioniq 5 mesurée à 20,4 kWh/100 km à 110
+  // et 27,0 à 130 (automobile-propre.com, Supertest). 120 km/h : interpolation.
+  const SPEED_CONSUMPTION = { 110: 20.4, 120: 23.7, 130: 27 }
+  const motorwaySpeed = useStoredSetting('ev-finder:motorway-speed', 110, value =>
+    SPEED_CONSUMPTION[value] ? Number(value) : undefined
+  )
+  const speedFactor = computed(() => SPEED_CONSUMPTION[110] / SPEED_CONSUMPTION[motorwaySpeed.value])
 
-  // Distance utilisable avec l'autonomie restante actuelle (ajustée pour l'hiver)
-  const currentUsableRange = computed(() => {
-    return autonomy.value * (1 - safetyMargin) * winterFactor.value
-  })
+  // autonomy : km RESTANTS affichés par la voiture. Ils tiennent déjà compte du froid et de
+  // la conduite récente : ne leur appliquer ni l'hiver ni la vitesse.
+  const { autonomy, maxAutonomy, estimated: autonomyEstimated, setAutonomy } = useAutonomy(position)
 
-  // Distance utilisable après une recharge à 80% (ajustée pour l'hiver)
-  const rangeAfterCharge = computed(() => {
-    return maxAutonomy.value * chargeTarget * (1 - safetyMargin) * winterFactor.value
-  })
+  // Km réels batterie pleine, dans les conditions du trajet
+  const fullKm = computed(() => maxAutonomy.value * winterFactor.value * speedFactor.value)
+
+  // Distance utilisable avec l'autonomie restante actuelle, réserve déduite
+  const currentUsableRange = computed(() => Math.max(0, autonomy.value - reserveKm.value))
+
+  // Distance utilisable après une recharge à 80%, réserve déduite
+  const rangeAfterCharge = computed(() => Math.max(0, fullKm.value * chargeTarget - reserveKm.value))
 
   // Approximation prudente de la vitesse de recharge utilisable :
   // la puissance annoncée (pic de la borne) n'est pas la puissance moyenne réelle.
@@ -46,8 +58,8 @@ export function useTripPlanner(filteredChargers, routeGeometry, routeInfo, posit
     const peakKw = maxCcsPower(charger)
     if (!peakKw || !Number.isFinite(peakKw)) return 0
     const averageKw = Math.min(peakKw, 150) * 0.65
-    const consumption = winterMode.value ? winterConsumption : normalConsumption
-    return averageKw * (1 - safetyMargin) * 100 / (60 * consumption)
+    const consumption = normalConsumption / (winterFactor.value * speedFactor.value)
+    return averageKw * 100 / (60 * consumption)
   }
 
   // Distance (m) depuis le départ à chaque point du tracé, calculée une fois par itinéraire
@@ -107,7 +119,7 @@ export function useTripPlanner(filteredChargers, routeGeometry, routeInfo, posit
     return others.find(c => c.distanceFromStart >= stop.distanceFromStart) || others.at(-1) || null
   }
 
-  const toPercent = km => Math.round(km / maxAutonomy.value * 100)
+  const toPercent = km => Math.round(Math.min(1, km / fullKm.value) * 100)
 
   // Planifie les arrêts de charge optimaux
   const plannedStops = computed(() => {
@@ -137,7 +149,7 @@ export function useTripPlanner(filteredChargers, routeGeometry, routeInfo, posit
     // On garde 1 km derrière nous : la borne où l'on se gare ne doit pas disparaître
     let currentPosition = progressKm.value - 1 // km depuis le départ
     let drivenFrom = progressKm.value
-    let batteryKm = autonomy.value // km affichés par la voiture, sans marge de sécurité
+    let batteryKm = autonomy.value // km affichés par la voiture, réserve comprise
     let availableRange = currentRange // km utilisables depuis drivenFrom
 
     while (drivenFrom + availableRange < totalDistance && stops.length < chargersWithDistance.length) {
@@ -200,10 +212,10 @@ export function useTripPlanner(filteredChargers, routeGeometry, routeInfo, posit
         rangeAtArrival + chargeMinutes * kmPerMinute
       )
 
-      // Batterie affichée à l'arrivée puis au départ de la borne (la marge n'est pas consommée)
-      const arrivalKm = Math.max(0, batteryKm - Math.max(0, charger.distanceFromStart - drivenFrom) / winterFactor.value)
-      const gainKm = (rangeAfterCharge - rangeAtArrival) / ((1 - safetyMargin) * winterFactor.value)
-      const departureKm = Math.max(arrivalKm, Math.min(maxAutonomy.value * chargeTarget, arrivalKm + gainKm))
+      // Km restants à l'arrivée puis au départ de la borne, réserve comprise
+      const arrivalKm = Math.max(0, batteryKm - Math.max(0, charger.distanceFromStart - drivenFrom))
+      const gainKm = rangeAfterCharge - rangeAtArrival
+      const departureKm = Math.max(arrivalKm, Math.min(fullKm.value * chargeTarget, arrivalKm + gainKm))
 
       stops.push({
         ...charger,
@@ -252,8 +264,8 @@ export function useTripPlanner(filteredChargers, routeGeometry, routeInfo, posit
     if (!routeInfo.value || !isTripFeasible.value) return null
     const last = plannedStops.value.at(-1)
     const km = last
-      ? last.departureKm - (totalKm.value - last.distanceFromStart) / winterFactor.value
-      : autonomy.value - remainingKm.value / winterFactor.value
+      ? last.departureKm - (totalKm.value - last.distanceFromStart)
+      : autonomy.value - remainingKm.value
     return toPercent(Math.max(0, km))
   })
 
@@ -329,7 +341,7 @@ export function useTripPlanner(filteredChargers, routeGeometry, routeInfo, posit
 
     // Distance à partir de laquelle on affiche les bornes (70% de l'autonomie actuelle)
     const showFromKm = progressKm.value +
-      Math.max(1, autonomy.value * showChargersThreshold * winterFactor.value)
+      Math.max(1, autonomy.value * showChargersThreshold)
     // Un arrêt ou une borne de secours conseillés restent visibles, même plus tôt sur le trajet
     const recommended = new Set(plannedStops.value.flatMap(stop => [stop.id, stop.backup?.id]))
 
@@ -353,7 +365,9 @@ export function useTripPlanner(filteredChargers, routeGeometry, routeInfo, posit
     maxChargeMinutes,
     totalChargingMinutes,
     winterFactor,
-    safetyMargin,
+    reserveKm,
+    motorwaySpeed,
+    fullKm,
     currentUsableRange,
     rangeAfterCharge,
     plannedStops,

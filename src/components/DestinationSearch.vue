@@ -130,7 +130,9 @@ const formatKm = (meters) => `${Math.round(meters / 1000)} km`
 
 const tripStatus = computed(() => {
   if (!props.routeInfo) return null
-  if (props.remainingKm <= props.usableRange) return { kind: 'ok', label: 'Sans recharge' }
+  if (props.remainingKm <= props.usableRange) {
+    return { kind: 'ok', label: `Sans recharge, ${Math.round(props.autonomy - props.remainingKm)} km de marge` }
+  }
   const n = props.plannedStops.length
   if (n > 0) {
     const unreachable = props.plannedStops.some(s => s.unreachable)

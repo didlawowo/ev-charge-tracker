@@ -1,5 +1,5 @@
 <script setup>
-import { ref, inject, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, inject, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
@@ -31,6 +31,10 @@ const chargersError = inject('chargersError', ref(null))
 const signalLost = inject('signalLost', ref(false))
 const speed = inject('speed', ref(null))
 const driving = inject('driving')
+const hasTrip = inject('hasTrip')
+const arrivalPercent = inject('arrivalPercent')
+// Trajet faisable sans recharge : l'absence de borne n'est pas un problème à signaler
+const noChargeNeeded = computed(() => hasTrip.value && arrivalPercent.value !== null && plannedStops.value.length === 0)
 const availability = inject('availability')
 const inspectedCharger = inject('inspectedCharger')
 const openOptions = inject('openOptions', () => {})
@@ -247,7 +251,8 @@ onMounted(() => {
   // Seule URL admise par la politique d'usage OSM (les sous-domaines a/b/c peuvent être coupés).
   // crossOrigin : réponses CORS plutôt qu'opaques, pour que le service worker puisse les garder en cache.
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '© OpenStreetMap contributors',
+    // Mention obligatoire pour utiliser la carte : https://www.openstreetmap.org/copyright
+    attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>',
     maxZoom: 19,
     crossOrigin: true
   }).addTo(map)
@@ -255,6 +260,8 @@ onMounted(() => {
   if (hasZoomControl) {
     L.control.zoom({ position: 'bottomright' }).addTo(map)
   }
+
+  map.attributionControl.setPrefix(false) // sans « Leaflet » ni drapeau
 
   chargersLayer = L.layerGroup().addTo(map)
   routeLayer = L.layerGroup().addTo(map)
@@ -412,7 +419,7 @@ const centerOnUser = () => {
         <AppIcon name="alert" :size="15" />
         Bornes indisponibles · Réessayer
       </button>
-      <button v-else-if="chargers.length === 0" type="button" class="status-pill warn" @click="openOptions">
+      <button v-else-if="chargers.length === 0 && !noChargeNeeded" type="button" class="status-pill warn" @click="openOptions">
         <AppIcon name="sliders" :size="15" />
         Aucune borne · Modifier les filtres
       </button>
@@ -560,6 +567,17 @@ button.status-pill {
 </style>
 
 <style>
+.leaflet-container .leaflet-control-attribution {
+  padding: 0 6px;
+  border-radius: 6px 0 0 0;
+  background: rgba(255, 255, 255, 0.7);
+  font-size: 10px;
+}
+
+.leaflet-container .leaflet-control-attribution a {
+  color: #334155;
+}
+
 .user-marker .user-dot {
   width: 22px;
   height: 22px;

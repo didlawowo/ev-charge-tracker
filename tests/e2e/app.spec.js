@@ -82,6 +82,9 @@ test.describe('Destination & autonomy', () => {
   })
 
   test('should set the autonomy from a preset and the -10 step', async ({ page }) => {
+    // Les pourcentages dépendent du mode hiver
+    await page.clock.setFixedTime(new Date('2026-07-15T12:00:00'))
+    await page.reload()
     await page.click('.autonomy-field')
     await page.click('.autonomy-editor .preset:has-text("50 %")')
     await page.click('.autonomy-editor button[aria-label="Retirer 10 km"]')

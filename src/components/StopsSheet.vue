@@ -69,7 +69,7 @@ const onToggle = () => {
         <span class="grabber" aria-hidden="true" />
         <AppIcon name="bolt" :size="16" class="sheet-bolt" />
         <span class="sheet-title">
-          {{ stops.length }} arrêt{{ stops.length > 1 ? 's' : '' }}<span v-if="!expanded && nextFull" class="sheet-full"> · {{ nextStop.town || nextStop.name }} complet</span><span v-else-if="!expanded" class="sheet-summary"> · {{ summary }}</span>
+          {{ stops.length }} arrêt{{ stops.length > 1 ? 's' : '' }}<span v-if="!expanded && nextFull" class="sheet-full"> · Complet : {{ nextStop.town || nextStop.name }}</span><span v-else-if="!expanded" class="sheet-summary"> · {{ summary }}</span>
         </span>
         <AppIcon :name="expanded ? 'chevronDown' : 'chevronUp'" :size="20" class="sheet-chevron" />
       </button>

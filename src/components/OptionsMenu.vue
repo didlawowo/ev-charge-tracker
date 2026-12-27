@@ -8,6 +8,8 @@ const emit = defineEmits(['close', 'drive'])
 const maxAutonomy = inject('maxAutonomy')
 const winterMode = inject('winterMode')
 const winterFactor = inject('winterFactor')
+const reserveKm = inject('reserveKm')
+const motorwaySpeed = inject('motorwaySpeed')
 const roundTripMode = inject('roundTripMode')
 const onlyCCS = inject('onlyCCS')
 const excludeTesla = inject('excludeTesla')
@@ -138,7 +140,7 @@ onUnmounted(() => {
           <span class="row-text">
             <span class="row-label">Mode hiver</span>
             <span class="row-sub">
-              {{ winterMode ? `Novembre à mars · autonomie ramenée à ${winterPct} % (25 kWh/100 km)` : 'Désactivé automatiquement dès avril · réglage manuel possible' }}
+              {{ winterMode ? `Novembre à mars · autonomie après recharge ramenée à ${winterPct} %` : 'Désactivé automatiquement dès avril · réglage manuel possible' }}
             </span>
           </span>
           <span class="switch" aria-hidden="true" />
@@ -159,6 +161,26 @@ onUnmounted(() => {
           </span>
           <span class="switch" aria-hidden="true" />
         </button>
+
+        <label class="row filter-item">
+          <span class="row-text">
+            <span class="row-label">Vitesse sur autoroute</span>
+            <span class="row-sub">Change l'autonomie prévue après une recharge</span>
+          </span>
+          <select v-model.number="motorwaySpeed" class="select" aria-label="Vitesse sur autoroute">
+            <option v-for="speed in [110, 120, 130]" :key="speed" :value="speed">{{ speed }} km/h</option>
+          </select>
+        </label>
+
+        <label class="row filter-item">
+          <span class="row-text">
+            <span class="row-label">Réserve à l'arrivée</span>
+            <span class="row-sub">Gardée à chaque borne et à destination</span>
+          </span>
+          <select v-model.number="reserveKm" class="select" aria-label="Réserve à l'arrivée">
+            <option v-for="km in [10, 20, 30, 40, 50]" :key="km" :value="km">{{ km }} km</option>
+          </select>
+        </label>
 
         <label class="row filter-item">
           <span class="row-text">

@@ -27,7 +27,8 @@ Application web (PWA) mobile-first pour trouver les bornes de recharge rapide
 ### Réglages (menu Options)
 
 - Autonomie maximale du véhicule.
-- Été / hiver : consommation 19 vs 25 kWh/100 km (−24 % d'autonomie en hiver).
+- Hiver (−24 %) et vitesse sur autoroute (110, 120 ou 130 km/h) : appliqués à
+  l'autonomie après recharge, pas aux km affichés par la voiture.
 - Aller simple / aller-retour.
 - CCS uniquement, exclusion des Superchargeurs Tesla.
 - « Sur ma route » : couloir de 5 km autour du tracé.
@@ -41,7 +42,7 @@ Application web (PWA) mobile-first pour trouver les bornes de recharge rapide
 - Autonomie restante éditable à côté de la destination (saisie, ±10 km,
   curseur, raccourcis 20/50/80/100 %).
 - **Arrêts de recharge recommandés** : algorithme glouton qui minimise le nombre
-  d'arrêts (recharge cible 80 %, marge de sécurité 10 %). Chaque arrêt est
+  d'arrêts (recharge cible 80 %, réserve de 20 km réglable). Chaque arrêt est
   cliquable pour le centrer sur la carte.
 - Envoi vers une application de navigation : Google Maps (départ → borne →
   destination, la borne en point de passage) et Apple Plans (itinéraire vers la
