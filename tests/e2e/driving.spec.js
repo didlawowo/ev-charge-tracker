@@ -159,6 +159,23 @@ test.describe('En route', () => {
     await expect(page.locator('.stop-backup').first()).toContainText('Fastned Aire Secours')
   })
 
+  test('trouve une destination quand Photon est indisponible', async ({ page, context }) => {
+    await context.grantPermissions(['geolocation'])
+    await context.setGeolocation({ latitude: 47, longitude: 5 })
+    await page.route('**/photon.komoot.io/**', route => route.abort())
+    await page.route('**/data.geopf.fr/**', route => route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { features: [
+        { properties: { id: '01252', label: 'Mogneneins', context: '01, Ain, Auvergne-Rhône-Alpes' }, geometry: { coordinates: [4.81, 46.14] } },
+        { properties: { name: ['Gare de Lyon'], city: ['Paris'], _type: 'poi' }, geometry: { coordinates: [2.37, 48.84] } }
+      ] }
+    }))
+    await page.goto('/')
+    await page.locator('.search-input').fill('Mogneneins')
+    await expect(page.locator('.suggestion-item')).toHaveCount(2)
+    await expect(page.locator('.suggestion-item').first()).toContainText('Ain')
+  })
+
   test('cherche les bornes autour de soi même si le GPS envoie un point par seconde', async ({ page }) => {
     await page.addInitScript(() => {
       navigator.geolocation.watchPosition = ok => {

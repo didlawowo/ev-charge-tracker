@@ -3,6 +3,8 @@ import { useRecentDestinations } from './useRecentDestinations'
 
 // Photon API - optimisé pour l'autocomplete (basé sur OSM)
 const PHOTON_API = 'https://photon.komoot.io/api'
+// Géocodage de l'IGN, sans clé
+const GEOPLATEFORME_API = 'https://data.geopf.fr/geocodage/search'
 
 export function useDestination() {
   const destination = ref(null)
@@ -45,6 +47,53 @@ export function useDestination() {
     })
   }
 
+  const searchPhoton = async (query, signal) => {
+    const params = new URLSearchParams({
+      q: query,
+      lang: 'fr',
+      limit: 10,
+      lat: 46.6, // Centre de la France pour biais géographique
+      lon: 2.5,
+      bbox: '-5.5,41.3,9.6,51.1' // Bounding box France
+    })
+    const response = await fetch(`${PHOTON_API}?${params}`, { signal })
+    if (!response.ok) throw new Error('Erreur de recherche')
+    const data = await response.json()
+
+    // Filtrer pour ne garder que les lieux en France et formater
+    return data.features
+      .filter(f => f.properties.country === 'France')
+      .map(f => ({
+        id: f.properties.osm_id,
+        name: formatPlaceName(f.properties),
+        fullName: f.properties.name,
+        lat: f.geometry.coordinates[1],
+        lng: f.geometry.coordinates[0],
+        type: f.properties.osm_value
+      }))
+  }
+
+  // Secours si Photon est en panne ou refuse le domaine (aperçus Netlify)
+  const searchGeoplateforme = async (query, signal) => {
+    const params = new URLSearchParams({ q: query, index: 'address,poi', limit: 10 })
+    const response = await fetch(`${GEOPLATEFORME_API}?${params}`, { signal })
+    if (!response.ok) throw new Error('Erreur de recherche')
+    const data = await response.json()
+    return data.features.map(({ properties, geometry }) => {
+      // Adresse : textes simples. Lieu (poi) : tableaux.
+      const name = properties.label || [properties.name].flat()[0]
+      const county = properties.context?.split(', ')[1] || [properties.city].flat()[0]
+      return {
+        id: properties.id || `${geometry.coordinates}`,
+        name: formatPlaceName({ name, county }),
+        fullName: name,
+        lat: geometry.coordinates[1],
+        lng: geometry.coordinates[0],
+        type: properties.type || properties._type
+      }
+    })
+  }
+
   let currentController = null
 
   const searchDestination = async (query) => {
@@ -66,34 +115,10 @@ export function useDestination() {
     isSearching.value = true
 
     try {
-      const params = new URLSearchParams({
-        q: query,
-        lang: 'fr',
-        limit: 10,
-        lat: 46.6, // Centre de la France pour biais géographique
-        lon: 2.5,
-        bbox: '-5.5,41.3,9.6,51.1' // Bounding box France
+      const frenchPlaces = await searchPhoton(query, controller.signal).catch(error => {
+        if (error.name === 'AbortError') throw error
+        return searchGeoplateforme(query, controller.signal)
       })
-
-      const response = await fetch(`${PHOTON_API}?${params}`, { signal: controller.signal })
-
-      if (!response.ok) {
-        throw new Error('Erreur de recherche')
-      }
-
-      const data = await response.json()
-
-      // Filtrer pour ne garder que les lieux en France et formater
-      const frenchPlaces = data.features
-        .filter(f => f.properties.country === 'France')
-        .map(f => ({
-          id: f.properties.osm_id,
-          name: formatPlaceName(f.properties),
-          fullName: f.properties.name,
-          lat: f.geometry.coordinates[1],
-          lng: f.geometry.coordinates[0],
-          type: f.properties.osm_value
-        }))
 
       // Éviter qu'une ancienne recherche écrase une sélection récente.
       if (currentController !== controller) return

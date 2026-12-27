@@ -52,6 +52,7 @@
 | IRVE live feed, through `netlify/functions/irve.js` | Occupancy; the 10 MB national CSV is filtered on the server | 1 min |
 | OSRM | Route calculation and directional access matrix | 1 hour |
 | Photon/Komoot | Address search | 1 day |
+| Géoplateforme (IGN) | Address search when Photon fails | Not cached |
 | OpenStreetMap | Map tiles (viewed only) | 7 days |
 
 ## Implementation notes
